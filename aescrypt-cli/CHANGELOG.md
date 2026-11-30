@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versioned independently of `aescrypt-rs`; `--version` shows both.
 
+## [0.1.1] - 2026-11-30
+
+No behavior change since 0.1.0.
+
+### Changed
+
+- Built on `aescrypt-rs` 0.2.1, which this release pins exactly, so `aescrypt-rs`
+  0.2.1 must be published first. `secure-gate`, which this CLI also depends on
+  directly, moves from `"0.9"` to `"0.10"`.
+
 ## [0.1.0] - 2026-11-14
 
 First stable release. No behavior change since 0.1.0-rc.8.

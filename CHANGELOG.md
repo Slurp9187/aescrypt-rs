@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),  
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-11-30
+
+No API or output change since 0.2.0.
+
+### Changed
+
+- `secure-gate` moves to its 0.10 line, `"0.10"` (was `"0.9"`). 0.9.x gets no
+  more fixes upstream once 0.10.0 ships, so staying on it would cut consumers
+  off from secure-gate's security patches. None of 0.10's breaking changes
+  reaches this crate: it does not enable `sealed`, and every `Dynamic` it builds
+  names its type. No source change was needed. No secure-gate type appears in
+  this crate's public API (#48), so this is not a breaking change for consumers.
+
 ## [0.2.0] - 2026-11-14
 
 First stable release of the 0.2 line. From this release the public API follows

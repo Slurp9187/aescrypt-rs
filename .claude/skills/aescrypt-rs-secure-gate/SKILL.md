@@ -14,10 +14,10 @@ file records only what is true of this crate.**
 ## Dependency
 
 ```toml
-secure-gate = { version = "0.9", features = ["rand", "ct-eq"] }
+secure-gate = { version = "0.10", features = ["rand", "ct-eq"] }
 ```
 
-A caret on secure-gate's stable 0.9 line, since aescrypt-rs 0.2.0 (2026-11-14). Until then
+A caret on secure-gate's stable line (0.9 since aescrypt-rs 0.2.0, 0.10 since 0.2.1). Until 0.2.0
 it was an exact `=0.9.0-rc.N` pin, because the release candidates broke APIs between each
 other. The current requirement is whatever `Cargo.toml` says, with its reasoning in the
 comment above it; do not duplicate it here. Do not go back to an exact pin in a stable
