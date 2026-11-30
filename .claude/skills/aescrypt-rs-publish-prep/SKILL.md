@@ -1,6 +1,6 @@
 ---
 name: aescrypt-rs-publish-prep
-description: This repo's release facts for the global publish-prep skill — the two crates (aescrypt-rs library, aescrypt-cli), their tags, which files carry each version, the CLI's exact pin on the library that must move in the same commit as a library bump, the CI-equivalent checks, release order, and Windows traps. Use when bumping either crate's version, cutting or tagging a release, publishing, or when cargo fails to resolve `aescrypt-rs` after a bump.
+description: This repo's release facts for the global publish-prep skill — the two crates (aescrypt-rs library, aescrypt-cli), their tags, which files carry each version, the CLI's caret requirement on the library and when it must move, the CI-equivalent checks, release order, and Windows traps. Use when bumping either crate's version, cutting or tagging a release, publishing, or when cargo fails to resolve `aescrypt-rs` after a bump.
 ---
 
 # Releasing aescrypt-rs and aescrypt-cli
@@ -22,33 +22,36 @@ until 0.1.0-rc.1). `aescrypt-cli --version` prints both, as
 `aescrypt_rs::VERSION`, so it names the library actually linked and needs no edit on a bump
 (until 0.1.0-rc.4 a hand-kept `lib_version!` macro in the CLI's `lib.rs` carried it).
 
-## The CLI pins the library exactly — move the pin with every library bump
+## The CLI takes the library by caret — a patch or minor bump needs no CLI edit
 
-`aescrypt-cli/Cargo.toml` has
-`aescrypt-rs = { path = "..", version = "=<library version>" }`: the path is for the
-workspace, and crates.io sees only the exact version. The pin is `=` on purpose, so a
-published CLI links the library version it was tested on (during the release candidates it
-also guarded against API breaks between them); don't loosen it to a caret, and don't drop the
-`path` (the CLI's tests and CI would then stop exercising the library in the repo).
+`aescrypt-cli/Cargo.toml` has `aescrypt-rs = { path = "..", version = "0.2" }`: the path is
+for the workspace, and crates.io sees only the caret. A library patch therefore reaches CLI
+users through plain `cargo install aescrypt-cli` without a CLI release, and `--version`
+shows which library a user actually linked. Don't drop the `path`: the CLI's tests and CI
+would stop exercising the library in the repo, and every library change is tested against
+the current CLI only because of it.
 
-**One sanctioned exception: a CLI release on an unchanged library.** When the library's
-`src/` is unchanged since its last published version and its open version holds nothing for
-consumers, the CLI may pin that published version from crates.io with no `path` (CLI
-0.1.0-rc.5 on library rc.16, `docs/plans/cli-rc5-release-2026-10-28.md`). That avoids an
-empty library release. The lockfile then carries both `aescrypt-rs` versions, and
-`-p aescrypt-rs` needs `@<version>`. **Restore `path` in the same commit as the next real
-library change.**
+The requirement changes only when:
+- **the library's line moves** (0.2 → 0.3, a breaking change): set `"0.3"`, or
+  `"0.3.0-rc"` while that line is in release candidates, since a caret matches a
+  pre-release only when it carries one for the same version;
+- **the CLI starts using something added in a later 0.2.x**: raise the floor, e.g.
+  `"0.2.3"`, so a user can't resolve an older library that lacks it.
 
-So **a library bump is not complete until the CLI follows it**, in the same commit. Otherwise
-`cargo check` fails with `failed to select a version for the requirement aescrypt-rs = "=…"`.
+`tests::lib_req_is_caret_on_linked_line` fails on an `=`/`~`/range requirement, on a
+different line from the linked library, or on a floor above it.
+
+Until CLI 0.1.1 (2026-11-30) this was an exact `=<library version>` pin moved in the same
+commit as every library bump, with a no-`path` exception for CLI releases on an unchanged
+library (0.1.0-rc.5). The caret makes both unnecessary.
 
 **Library bump touches:**
 1. `Cargo.toml`: `version`.
 2. `CHANGELOG.md`: open `## [<version>] - Unreleased`.
-3. `aescrypt-cli/Cargo.toml`: the `=<version>` pin. `tests::lib_pin_is_exact` fails if it is
-   not an exact pin on the library the build linked.
-4. Both lockfiles: run `cargo check --workspace` at the root, and `cargo metadata` (or any
+3. Both lockfiles: run `cargo check --workspace` at the root, and `cargo metadata` (or any
    build) in `fuzz/`. `fuzz/` is outside the workspace and has its own lockfile.
+4. Only for a new line (0.3), or a CLI that needs the new version: the requirement in
+   `aescrypt-cli/Cargo.toml`, as above.
 
 Nothing else names the version. The README dependency snippet is `aescrypt-rs = "0.2"`, a
 caret on the line, so it moves only when the line does (to `"0.3"`, or to `"0.3.0-rc"` while
@@ -65,8 +68,10 @@ the CLI ever ships release candidates of a new line, which plain `cargo install`
 
 ## Release order
 
-**Library before CLI.** The CLI's dry run and publish resolve its `=` pin from crates.io, so
-a CLI that pins an unpublished library version cannot be packaged.
+**Library before CLI** when both are released. Packaging the CLI drops the `path` and
+resolves `aescrypt-rs` from crates.io, so `--locked` fails while the lockfile names a library
+version that is not published yet. A CLI-only release needs no library release, as long as
+the library version in the lockfile is already on crates.io.
 
 If the library has already been bumped on `main` while a CLI release is still unpublished,
 publish the CLI from its tag, not from `main`:
@@ -97,7 +102,7 @@ Rust 1.87 is pinned in `rust-toolchain.toml`, and the lint and docs jobs use it 
 - `cargo publish -p <crate> --locked --dry-run`
 - For the CLI, also test the **packaged** crate: `cargo package -p aescrypt-cli --no-verify`,
   unpack the `.crate` outside the repo, run `cargo test` there. It sees the rewritten
-  `[dependencies.aescrypt-rs]` table, which `lib_pin_is_exact` must still read.
+  `[dependencies.aescrypt-rs]` table, which `lib_req_is_caret_on_linked_line` must still read.
 
 ## Registry index
 

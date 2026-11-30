@@ -717,12 +717,14 @@ impl<R: Seek> Seek for VersionTap<R> {
 mod tests {
     use super::*;
 
-    /// The aescrypt-rs dependency stays an exact `=` pin, so a published CLI
-    /// links the library version it was tested on, and it names the library
-    /// this build linked. Nothing here hard-codes a version: both sides come from the
-    /// manifests.
+    /// The aescrypt-rs requirement is a bare caret on the line this build
+    /// linked (`"0.2"`, or a floor such as `"0.2.3"`), never an `=` pin, and
+    /// the linked library satisfies it. A pre-release library needs a
+    /// pre-release requirement on its own version (`"0.3.0-rc"`), since a caret
+    /// matches a pre-release only then. Nothing here hard-codes a version: both
+    /// sides come from the manifests.
     #[test]
-    fn lib_pin_is_exact() {
+    fn lib_req_is_caret_on_linked_line() {
         // Two shapes: the inline table in the repo's Cargo.toml, and the
         // `[dependencies.aescrypt-rs]` table `cargo package` rewrites it into,
         // which is what a published crate's tests read.
@@ -741,10 +743,36 @@ mod tests {
             line
         };
         let lib = aescrypt_rs::VERSION;
-        assert!(
-            line.contains(&format!("version = \"={lib}\"")),
-            "Cargo.toml has {line}; expected an exact pin on the linked aescrypt-rs {lib}"
-        );
+        let msg =
+            format!("Cargo.toml has {line}; expected a caret on the linked aescrypt-rs {lib}");
+        let req = line
+            .split("version = \"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("quoted version requirement");
+        let (lib_base, lib_pre) = lib.split_once('-').unwrap_or((lib, ""));
+        let (req_base, req_pre) = req.split_once('-').unwrap_or((req, ""));
+        let parse = |s: &str| -> Vec<u64> {
+            s.split('.')
+                .map(|p| p.parse().unwrap_or_else(|_| panic!("{msg}")))
+                .collect()
+        };
+        // Digits first rules out `=`, `~`, `>=` and the like.
+        let (lib_v, req_v) = (parse(lib_base), parse(req_base));
+        if lib_pre.is_empty() {
+            // Same line: the major, plus the minor while the major is 0.
+            let line_len = if lib_v[0] == 0 { 2 } else { 1 };
+            assert!(req_pre.is_empty() && req_v.len() >= line_len, "{msg}");
+            assert_eq!(req_v[..line_len], lib_v[..line_len], "{msg}");
+            // A floor past the line must not be above the linked version.
+            let floor = req_v.iter().copied().chain(std::iter::repeat(0)).take(3);
+            assert!(floor.le(lib_v.iter().copied()), "{msg}");
+        } else {
+            assert!(
+                req_base == lib_base && lib_pre.starts_with(req_pre),
+                "{msg}"
+            );
+        }
     }
 
     /// `--version` prints both versions, each read from its own crate.

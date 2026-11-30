@@ -35,10 +35,13 @@ name = "aescrypt-cli"
 path = "src/main.rs"
 
 [dependencies]
-# Exact pin: the version this CLI was built and tested against. `path = ".."`
-# makes the workspace build the CLI on the repo's library; crates.io sees only
-# the version. (0.1.0-rc.5 pinned the published 0.2.0-rc.16 without `path`.)
-aescrypt-rs = { path = "..", version = "=0.2.1" }
+# A caret on the library's stable line, so a library patch reaches CLI users
+# without a CLI release and needs no edit here. It moves only when the line
+# does (0.3), or when the CLI starts using something added in a later 0.2.x:
+# then raise the floor, e.g. "0.2.3". `path = ".."` makes the workspace build
+# and test the CLI on the repo's library; crates.io sees only the version.
+# It was an exact `=` pin through the library's release candidates.
+aescrypt-rs = { path = "..", version = "0.2" }
 # AES-256-CTR for the sealed stdout stage (#72). The same `aes` the library
 # uses, so nothing new enters the graph; `zeroize` wipes its key schedule.
 aes = { version = "0.9", features = ["zeroize"] }

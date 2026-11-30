@@ -13,9 +13,13 @@ No behavior change since 0.1.0.
 
 ### Changed
 
-- Built on `aescrypt-rs` 0.2.1, which this release pins exactly, so `aescrypt-rs`
-  0.2.1 must be published first. `secure-gate`, which this CLI also depends on
-  directly, moves from `"0.9"` to `"0.10"`.
+- `aescrypt-rs` is now required as `"0.2"`, a caret on its stable line,
+  instead of an exact `=` pin. A library patch release now reaches this CLI
+  through plain `cargo install aescrypt-cli`, without waiting for a CLI release;
+  `--version` still names the library actually linked. Built and tested on
+  `aescrypt-rs` 0.2.1, which must be published first.
+- `secure-gate`, which this CLI also depends on directly, moves from `"0.9"` to
+  `"0.10"`.
 
 ## [0.1.0] - 2026-11-14
 
