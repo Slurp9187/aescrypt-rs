@@ -27,6 +27,8 @@ pub const AESCRYPT_LATEST_VERSION: u8 = 3;
 ///
 /// # Security
 ///
+/// Matches `PBKDF2_Min_Iterations` in the official AES Crypt source.
+///
 /// `1` is intentionally permissive so that decryption can re-derive keys from
 /// files produced by other tools with low iteration counts. **Do not use `1` for
 /// new encryption.** The recommended floor for new files is
@@ -35,7 +37,9 @@ pub const PBKDF2_MIN_ITER: u32 = 1;
 
 /// Upper inclusive bound for PBKDF2 iteration counts accepted by this crate.
 ///
-/// The unit is **iterations**. Set to 5 000 000 to cap pre-authentication CPU
+/// The unit is **iterations**. Matches `PBKDF2_Max_Iterations` in the official
+/// AES Crypt source, which bounds it for the same reason: set to 5 000 000 to
+/// cap pre-authentication CPU
 /// cost when reading attacker-controlled files (the iteration count is parsed
 /// from the v3 header before the session HMAC has been verified) while still
 /// allowing aggressive password-hardening profiles.
@@ -50,11 +54,12 @@ pub const PBKDF2_MAX_ITER: u32 = 5_000_000;
 
 /// Recommended PBKDF2 iteration count for new v3 files.
 ///
-/// `600_000` iterations of PBKDF2-HMAC-SHA512: the default of the official
-/// AES Crypt tool (4.7), and above OWASP/NIST 2025+ guidance for SHA-512-based
-/// password hashing on commodity hardware. Releases up to 0.2.0-rc.11 used
-/// `300_000`; files carry their own count, so files written with either
-/// decrypt unchanged.
+/// `600_000` iterations of PBKDF2-HMAC-SHA512. This is this crate's own choice,
+/// twice the official AES Crypt source's recommended `PBKDF2_Iterations`
+/// (`300_000`), and above OWASP/NIST 2025+ guidance for SHA-512-based password
+/// hashing on commodity hardware. Releases up to 0.2.0-rc.11 used `300_000`;
+/// files carry their own count, so files written with either value decrypt
+/// unchanged, here and in the official tool.
 ///
 /// # Security
 ///

@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),  
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Documentation
+
+- `DEFAULT_PBKDF2_ITERATIONS` (600,000) no longer claims to be the official AES
+  Crypt default. The official source recommends 300,000; 600,000 is this crate's
+  own choice. Entries for 0.2.0-rc.12 and later said otherwise and were wrong.
+  The value is unchanged.
+- `PBKDF2_MIN_ITER` and `PBKDF2_MAX_ITER` now say they match the official
+  source's `PBKDF2_Min_Iterations` and `PBKDF2_Max_Iterations`.
+- The read path's iteration check uses `PBKDF2_MAX_ITER` instead of repeating
+  `5_000_000`. No behavior change.
+
 ## [0.2.1] - 2026-11-30
 
 No API or output change since 0.2.0.

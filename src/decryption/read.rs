@@ -18,6 +18,7 @@
 //! [`secure-gate`]: https://github.com/Slurp9187/secure-gate
 
 use crate::aliases::{ExtensionChunk256, SpanBuffer};
+use crate::constants::PBKDF2_MAX_ITER;
 use crate::error::AescryptError;
 use secure_gate::{RevealSecret, RevealSecretMut};
 use std::io::Read;
@@ -210,7 +211,7 @@ where
             "KDF iterations cannot be zero".into(),
         ));
     }
-    if iterations > 5_000_000 {
+    if iterations > PBKDF2_MAX_ITER {
         return Err(AescryptError::Header(
             "KDF iterations unreasonably high (>5M)".into(),
         ));

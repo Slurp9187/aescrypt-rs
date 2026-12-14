@@ -52,8 +52,8 @@ as that option. Anyone who can create files in the folder could then turn on
 The flags follow the official `aescrypt` tool, except that there is no `-p`
 or `-k` (see below). Decrypting a file whose name doesn't end in `.aes` needs
 `-o`. `--iterations` sets the PBKDF2 work factor when encrypting (default
-600,000, the same as the official tool; accepted range 1 to 5,000,000, also the
-same).
+600,000, twice the official tool's recommended 300,000; accepted range 1 to
+5,000,000, the same as the official tool).
 
 ## Passwords
 
