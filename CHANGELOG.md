@@ -89,6 +89,22 @@ so callers match on the variant instead of comparing message text.
   against the official AES Crypt 4.7 tool, and 12 known-answer streams.
   `tests/aescry_tests.rs` decrypts and verifies all of them and reproduces
   the v3 streams byte for byte.
+- Fixtures written by the official AES Crypt CLI (`aescrypt_cli 4.0.2.0`) in
+  `tests/fixtures/official/`: v3 files of 0, 1, 15, 16, 17 and 2,097,153
+  bytes, an ASCII and a UTF-8 password, and one at the CLI's default 300,000
+  iterations, with the command, password and plaintext of each in the README
+  there. `tests/official_cli_tests.rs` decrypts all of them byte for byte,
+  checks their headers, and checks that a wrong password or a flipped byte
+  in any authenticated region fails without output. `regenerate.ps1` makes
+  any missing fixture and leaves existing ones alone.
+- Opt-in tests against the official CLI itself, ignored by default because
+  it is licensed and not installed in CI: with `AESCRYPT_BIN` set,
+  `cargo test --test official_cli_tests -- --ignored` has the official CLI
+  decrypt this crate's files (including ones with `CREATED_BY` and other
+  header extensions, built in the test; `encrypt` still writes none), and
+  has this crate decrypt fresh files from the official CLI.
+- The published crate is about 2.2 MiB compressed, up from about 65 KiB,
+  because the official fixtures ship with the tests.
 
 ## [0.2.1] - 2026-11-30
 

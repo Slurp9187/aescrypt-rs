@@ -40,6 +40,13 @@ Unlike the files above, they use non-ASCII passwords and carry header
 extensions. See [`aescry/README.md`](aescry/README.md) and
 `tests/aescry_tests.rs`.
 
+## Official CLI Fixtures (`tests/fixtures/official/`)
+
+Files written by the official AES Crypt command-line tool itself live outside
+this directory, in [`../fixtures/official/`](../fixtures/official/README.md),
+with the CLI version, command, password and plaintext of each. See
+`tests/official_cli_tests.rs`.
+
 ## Encrypted Test Files (.aes)
 
 The `aes_test_files/` directory contains actual encrypted files generated from the test vectors.

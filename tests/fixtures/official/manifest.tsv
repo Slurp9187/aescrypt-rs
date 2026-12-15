@@ -1,0 +1,13 @@
+# file	plaintext_len	iterations	password
+# Read by regenerate.ps1 and tests/official_cli_tests.rs. Tab-separated, UTF-8.
+# The plaintext of every file is common::pattern(plaintext_len).
+# iterations = default means the CLI's own default (no -i flag).
+v3_len0.aes	0	1000	official fixture
+v3_len1.aes	1	1000	official fixture
+v3_len15.aes	15	1000	official fixture
+v3_len16.aes	16	1000	official fixture
+v3_len17.aes	17	1000	official fixture
+v3_len2097153.aes	2097153	1000	official fixture
+v3_utf8_len0.aes	0	1000	pässwörd-日本-🔑
+v3_utf8_len17.aes	17	1000	pässwörd-日本-🔑
+v3_default_iterations_len16.aes	16	default	official fixture
