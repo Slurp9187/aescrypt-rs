@@ -17,7 +17,8 @@
 //!   ```
 //!
 //!   They encrypt with this crate and decrypt with the official CLI, and the
-//!   other way round, over the same sizes and passwords as the fixtures.
+//!   other way round, over the fixtures' sizes and passwords plus a fresh
+//!   multi-MiB file.
 
 // Test crate: helpers and fixtures are explained by the tests that use them.
 #![allow(clippy::missing_docs_in_private_items)]
@@ -42,9 +43,15 @@ const FIXTURE_CREATED_BY: &[u8] = b"aescrypt_cli 4.0.2.0";
 const ASCII_PASSWORD: &str = "official fixture";
 const UTF8_PASSWORD: &str = "pässwörd-日本-🔑";
 
-/// Plaintext sizes: empty, one byte, around the 16-byte block, and a
-/// multi-MiB file that spans many 64 KiB read spans.
-const SIZES: &[usize] = &[0, 1, 15, 16, 17, 2 * 1024 * 1024 + 1];
+/// Fixture plaintext sizes: empty, one byte, around the 16-byte block, and
+/// three 64 KiB read spans plus one byte, which crosses span boundaries and
+/// ends inside a span. A larger frozen file reaches no other code and would
+/// only grow the published crate.
+const FIXTURE_SIZES: &[usize] = &[0, 1, 15, 16, 17, 3 * 64 * 1024 + 1];
+
+/// Write-test sizes: the fixture sizes plus a multi-MiB file, made fresh on
+/// each run, so it costs nothing in the repository.
+const SIZES: &[usize] = &[0, 1, 15, 16, 17, 3 * 64 * 1024 + 1, 2 * 1024 * 1024 + 1];
 
 /// Iterations used for fresh files in the write tests.
 const WRITE_ITERATIONS: u32 = 1000;
@@ -171,7 +178,7 @@ fn manifest_lists_every_fixture_and_no_other() {
 #[test]
 fn manifest_covers_the_required_cases() {
     let m = manifest();
-    for &len in SIZES {
+    for &len in FIXTURE_SIZES {
         assert!(
             m.iter()
                 .any(|f| f.plaintext_len == len && f.password == ASCII_PASSWORD),

@@ -33,7 +33,7 @@ truncated to 8 bits. `regenerate.ps1` writes the same bytes. For example,
 | 15 | `ffe8a81549df6d71828993ca9cf39309ff2a44474c37b20e42c9a2d51b700649` |
 | 16 | `1759737b438c8c8b0bab41a34252ec38e963d48ba5f0d9c95bba3a7cc0e6a516` |
 | 17 | `0ddd27b7f9c448d35ca3371d20198660ed60849c4be53e22325af4363e4db5db` |
-| 2,097,153 | `92ec5282a7117a9e55deae5a3a26327d2653f8f1d02b0a647db54351a8c5df51` |
+| 196,609 | `6c8cf42c7e81ad2f5df6bdb98623d1c5f054a4f4a72fc4a39c0c33667de9402e` |
 
 ## Files
 
@@ -58,13 +58,19 @@ aescrypt -q -e -p PASSWORD [-i ITERATIONS] -o FILE PLAIN
 | `v3_len15.aes` | 15 | 1000 | ASCII | `adae87806f96ce68fb0f87a5c1ad047abaa0e965fc314c2b09a9088c6547e94f` |
 | `v3_len16.aes` | 16 | 1000 | ASCII | `e7f2e90f59ddd497ac87232e6ac1c3dd3e080f13a183acffdf51d4a33fe74741` |
 | `v3_len17.aes` | 17 | 1000 | ASCII | `572a9763f1e98d239fce370d8eb2ec37c4295a9de4636e8a54562bee74564ff0` |
-| `v3_len2097153.aes` | 2,097,153 | 1000 | ASCII | `496aa878e7d8a58eaacd3d263604e1d962672ae954d9d2ccb9322996024f6187` |
+| `v3_len196609.aes` | 196,609 | 1000 | ASCII | `290c9a4d6b44204aa198e972fa3b5cc71e6047c321957b3cbb98f2157bcdeba3` |
 | `v3_utf8_len0.aes` | 0 | 1000 | UTF-8 | `0fffc3561a703884e2b81d4791208a7b96651bbb56f465b4796d5cd4959b2a57` |
 | `v3_utf8_len17.aes` | 17 | 1000 | UTF-8 | `9f1d5d5ba05882ec2a60eccb559738b14fed00d4c5cc2d6bfdd3202ba5d88d1d` |
 | `v3_default_iterations_len16.aes` | 16 | 300,000 (CLI default, no `-i`) | ASCII | `c4b3827c271b99d0b6d178d3e59595a06f787fe643c07a4bd096e1f55b45f6fc` |
 
 Most files use 1000 iterations so the debug-build tests stay quick; one uses
 the CLI's default to cover the header value it writes on its own.
+
+The largest file is three 64 KiB read spans plus one byte (`SPAN` in
+`src/constants.rs`): it crosses span boundaries and ends inside a span. A
+larger frozen file reaches no other code and would only grow the published
+crate, since ciphertext does not compress. The opt-in tests cover a
+multi-MiB file, made fresh on each run.
 
 ## Regenerating
 
