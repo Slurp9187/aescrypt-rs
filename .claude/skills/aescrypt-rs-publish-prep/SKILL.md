@@ -99,8 +99,8 @@ Rust 1.87 is pinned in `rust-toolchain.toml`, and the lint and docs jobs use it 
 - `RUSTDOCFLAGS=-D warnings cargo +1.87 doc --workspace --no-deps --all-features`, then again
   with `--document-private-items`
 - `cargo +1.87 bench --no-run`
-- `cargo +stable semver-checks -p aescrypt-rs`, against the latest crates.io release. CI's
-  `semver` job runs it on stable, because the tool needs a newer compiler than the 1.87 pin
+- `cargo +stable semver-checks -p aescrypt-rs`, against the latest crates.io release. Run it
+  on stable, because the tool needs a newer compiler than the 1.87 pin
   (install with `cargo +stable install cargo-semver-checks --locked`). A breaking change
   passes only once `Cargo.toml` names the new line (0.3.0, not 0.2.x).
 - `cargo publish -p <crate> --locked --dry-run`
