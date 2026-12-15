@@ -41,6 +41,11 @@ include = [
     "src/**/*.rs",
     "tests/**/*.rs",
     "tests/test_data/**",
+    # Files made by the official AES Crypt CLI, ~200 KiB (ciphertext does not
+    # compress; the README there says why the largest is no bigger). Shipped
+    # for the same reason as the vectors: `tests/official_cli_tests.rs` ships, and
+    # without its fixtures it fails in a packager's build.
+    "tests/fixtures/**",
     "benches/**/*.rs",
     "/CHANGELOG.md",
     "/LICENSE*",
