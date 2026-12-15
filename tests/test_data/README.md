@@ -31,6 +31,15 @@ These vectors are used by multiple test files:
 - `tests/header_tests.rs` - Header parsing tests
 - `tests/file_ops_tests.rs` - File I/O tests
 
+## Independent Fixtures (`aescry/`)
+
+`aescry/` holds `.aes` files and known-answer streams from the
+[aescry](https://github.com/danielpclark/aescry) crate, written by
+independent Python code and checked against the official AES Crypt tool.
+Unlike the files above, they use non-ASCII passwords and carry header
+extensions. See [`aescry/README.md`](aescry/README.md) and
+`tests/aescry_tests.rs`.
+
 ## Encrypted Test Files (.aes)
 
 The `aes_test_files/` directory contains actual encrypted files generated from the test vectors.

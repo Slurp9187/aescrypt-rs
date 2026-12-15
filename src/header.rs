@@ -45,10 +45,13 @@ use std::io::Read;
 ///
 /// # Errors
 ///
-/// - [`AescryptError::Io`] — the reader returned an error before the first three
-///   bytes could be read (the trailing 1–2 bytes are read with `read`, not
-///   `read_exact`, so EOF after `"AES"` is **not** an error and is reported as
-///   v0).
+/// - [`AescryptError::Io`] — the reader returned an error (other than
+///   [`std::io::ErrorKind::Interrupted`], which is retried) while reading any of
+///   the first five bytes, or reported reading more bytes than it was asked for
+///   ([`std::io::ErrorKind::InvalidData`]); or the input ends before the three
+///   magic bytes ([`std::io::ErrorKind::UnexpectedEof`]). EOF after `"AES"`, or
+///   after the fourth byte, is **not** an error: it marks a 3- or 4-byte v0
+///   header.
 /// - [`AescryptError::NotAescrypt`] — the magic is not `b"AES"`.
 /// - [`AescryptError::UnsupportedVersion`] — the version byte exceeds `3`.
 /// - [`AescryptError::MalformedHeader`] — the reserved byte after a v1/v2/v3
@@ -56,8 +59,9 @@ use std::io::Read;
 ///
 /// # Panics
 ///
-/// Never panics on valid or malformed input. The internal `unreachable!` is
-/// guarded by a 2-byte buffer for which `Read::read` only returns `0..=2`.
+/// Never panics on valid or malformed input. A reader that returns its bytes in
+/// pieces (a pipe, a socket) is read until the two bytes after `"AES"` arrive or
+/// it reports EOF, so the result does not depend on how it splits them.
 ///
 /// # Security
 ///
@@ -98,15 +102,20 @@ use std::io::Read;
 ///   [`crate::decrypt()`]; stricter than `read_version` (always reads 5 bytes).
 pub fn read_version<R: Read>(mut reader: R) -> Result<u8, AescryptError> {
     let mut magic = [0u8; 3];
-    reader.read_exact(&mut magic).map_err(AescryptError::Io)?;
+    if read_up_to(&mut reader, &mut magic)? < magic.len() {
+        return Err(AescryptError::Io(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "input ends before the 3-byte \"AES\" magic",
+        )));
+    }
 
     if magic != [b'A', b'E', b'S'] {
         return Err(AescryptError::NotAescrypt);
     }
 
     let mut buf = [0u8; 2];
-    match reader.read(&mut buf) {
-        Ok(2) => {
+    match read_up_to(&mut reader, &mut buf)? {
+        2 => {
             let version = buf[0];
             let reserved = buf[1];
 
@@ -120,7 +129,7 @@ pub fn read_version<R: Read>(mut reader: R) -> Result<u8, AescryptError> {
             }
             Ok(version)
         }
-        Ok(1) => {
+        1 => {
             // Only one byte after "AES" → legacy v0 4-byte header
             if buf[0] == 0 {
                 Ok(0)
@@ -130,12 +139,46 @@ pub fn read_version<R: Read>(mut reader: R) -> Result<u8, AescryptError> {
                 ))
             }
         }
-        Ok(0) | Err(_) => {
+        _ => {
             // EOF after "AES" → classic 3-byte v0 header
             Ok(0)
         }
-        _ => unreachable!("read() only returns 0–2 for a 2-byte buffer"),
     }
+}
+
+/// Fills `buf` from `reader` until it is full or the reader reports EOF, and
+/// returns how many bytes it holds.
+///
+/// Unlike a single [`Read::read`], the count does not depend on how the reader
+/// splits its data. Unlike [`Read::read_exact`], EOF before `buf` is full is not
+/// an error, because a short v0 header ends there.
+///
+/// # Errors
+///
+/// The reader's first error other than [`std::io::ErrorKind::Interrupted`],
+/// which is retried, or [`std::io::ErrorKind::InvalidData`] if the reader
+/// reports reading more bytes than `buf` had room for.
+fn read_up_to<R: Read>(reader: &mut R, buf: &mut [u8]) -> Result<usize, AescryptError> {
+    let mut filled = 0;
+    while let Some(rest) = buf.get_mut(filled..) {
+        if rest.is_empty() {
+            break;
+        }
+        let room = rest.len();
+        match reader.read(rest) {
+            Ok(0) => break,
+            Ok(n) if n <= room => filled += n,
+            Ok(_) => {
+                return Err(AescryptError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "reader reported more bytes than the buffer holds",
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(AescryptError::Io(e)),
+        }
+    }
+    Ok(filled)
 }
 
 #[cfg(test)]
@@ -163,6 +206,126 @@ mod tests {
     #[test]
     fn short_file_only_aes() {
         assert_eq!(read_version(Cursor::new(b"AES")).unwrap(), 0);
+    }
+
+    /// Hands out one byte per `read`, as a pipe or socket may.
+    struct OneByteAtATime<'a>(&'a [u8]);
+
+    impl Read for OneByteAtATime<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match (self.0.split_first(), buf.first_mut()) {
+                (Some((&byte, rest)), Some(slot)) => {
+                    *slot = byte;
+                    self.0 = rest;
+                    Ok(1)
+                }
+                _ => Ok(0),
+            }
+        }
+    }
+
+    #[test]
+    fn split_reads_give_the_same_version() {
+        let cases: &[(&[u8], u8)] = &[
+            (b"AES", 0),
+            (b"AES\x00", 0),
+            (b"AES\x00\x07", 0),
+            (b"AES\x01\x00", 1),
+            (b"AES\x02\x00", 2),
+            (b"AES\x03\x00", 3),
+        ];
+        for &(bytes, expected) in cases {
+            assert_eq!(
+                read_version(OneByteAtATime(bytes)).unwrap(),
+                expected,
+                "{bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn split_reads_keep_header_errors() {
+        let err = read_version(OneByteAtATime(b"AES\x03\x01")).unwrap_err();
+        assert!(matches!(err, AescryptError::MalformedHeader(_)), "{err:?}");
+        let err = read_version(OneByteAtATime(b"AES\x04\x00")).unwrap_err();
+        assert!(
+            matches!(err, AescryptError::UnsupportedVersion(4)),
+            "{err:?}"
+        );
+    }
+
+    /// Returns `"AES"`, then fails with `kind` once, then (if asked again)
+    /// serves `after`.
+    struct FailsAfterMagic {
+        step: u8,
+        kind: std::io::ErrorKind,
+        after: &'static [u8],
+    }
+
+    impl Read for FailsAfterMagic {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.step += 1;
+            let src: &[u8] = match self.step {
+                1 => b"AES",
+                2 => return Err(std::io::Error::new(self.kind, "test")),
+                3 => self.after,
+                _ => b"",
+            };
+            let n = src.len().min(buf.len());
+            buf[..n].copy_from_slice(&src[..n]);
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn io_error_after_magic_is_an_error_not_v0() {
+        let reader = FailsAfterMagic {
+            step: 0,
+            kind: std::io::ErrorKind::BrokenPipe,
+            after: b"\x03\x00",
+        };
+        let err = read_version(reader).unwrap_err();
+        assert!(
+            matches!(&err, AescryptError::Io(e) if e.kind() == std::io::ErrorKind::BrokenPipe),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn interrupted_read_is_retried() {
+        let reader = FailsAfterMagic {
+            step: 0,
+            kind: std::io::ErrorKind::Interrupted,
+            after: b"\x03\x00",
+        };
+        assert_eq!(read_version(reader).unwrap(), 3);
+    }
+
+    /// Claims to have read one byte more than it was given room for.
+    struct OverReports;
+
+    impl Read for OverReports {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            Ok(buf.len() + 1)
+        }
+    }
+
+    #[test]
+    fn over_reporting_reader_is_an_error_not_a_panic() {
+        let err = read_version(OverReports).unwrap_err();
+        assert!(
+            matches!(&err, AescryptError::Io(e) if e.kind() == std::io::ErrorKind::InvalidData),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn input_shorter_than_magic_is_unexpected_eof() {
+        let err = read_version(Cursor::new(b"AE")).unwrap_err();
+        assert!(
+            matches!(&err, AescryptError::Io(e) if e.kind() == std::io::ErrorKind::UnexpectedEof),
+            "{err:?}"
+        );
     }
 
     #[test]

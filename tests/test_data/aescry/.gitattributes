@@ -1,0 +1,2 @@
+# Byte-exact fixtures: line-ending conversion would break them.
+* -text

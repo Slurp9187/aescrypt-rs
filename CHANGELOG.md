@@ -67,6 +67,29 @@ so callers match on the variant instead of comparing message text.
 - The read path's iteration check uses `PBKDF2_MAX_ITER` instead of repeating
   `5_000_000`. No behavior change.
 
+### Fixed
+
+- `read_version` read the two bytes after `"AES"` with a single `read`, so:
+  - a reader that hands out data in pieces (a pipe, a socket) could make a
+    valid v1–v3 header fail with `MalformedHeader`;
+  - an I/O error there was reported as `Ok(0)` (a v0 file) and is now
+    `AescryptError::Io`;
+  - a reader that reported more bytes than it was given room for hit an
+    `unreachable!` and panicked, and now gets `AescryptError::Io` with
+    `ErrorKind::InvalidData`.
+  `Interrupted` reads are retried. `decrypt` and the CLI do not use
+  `read_version` and were not affected.
+
+### Tests
+
+- Interoperability fixtures from the independent
+  [aescry](https://github.com/danielpclark/aescry) crate in
+  `tests/test_data/aescry/` (MIT OR Apache-2.0, attributed there): v0–v3
+  files with a non-ASCII password and header extensions, all checked
+  against the official AES Crypt 4.7 tool, and 12 known-answer streams.
+  `tests/aescry_tests.rs` decrypts and verifies all of them and reproduces
+  the v3 streams byte for byte.
+
 ## [0.2.1] - 2026-11-30
 
 No API or output change since 0.2.0.

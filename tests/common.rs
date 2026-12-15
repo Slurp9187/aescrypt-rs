@@ -58,6 +58,40 @@ pub const V3_CREATED_BY_EXTENSION: [u8; 29] = [
 /// Never: the setup key is always a valid 32-byte HMAC key.
 #[allow(dead_code)] // Used across multiple test files
 pub fn encrypt_with_fixed_session<R: std::io::Read, W: std::io::Write>(
+    source: R,
+    destination: W,
+    password: &str,
+    iterations: u32,
+    public_iv: &aescrypt_rs::aliases::Iv16,
+    session_iv: &aescrypt_rs::aliases::Iv16,
+    session_key: &aescrypt_rs::aliases::Aes256Key32,
+) -> Result<(), aescrypt_rs::AescryptError> {
+    encrypt_with_fixed_session_and_extensions(
+        source,
+        destination,
+        password,
+        iterations,
+        public_iv,
+        session_iv,
+        session_key,
+        &V3_CREATED_BY_EXTENSION,
+    )
+}
+
+/// [`encrypt_with_fixed_session`] with the extension records chosen by the
+/// caller: `extensions` is written verbatim (each record a big-endian `u16`
+/// length and its payload), then the `0x00 0x00` terminator.
+///
+/// # Errors
+///
+/// As for [`encrypt_with_fixed_session`].
+///
+/// # Panics
+///
+/// Never: the setup key is always a valid 32-byte HMAC key.
+#[allow(dead_code)] // Used across multiple test files
+#[allow(clippy::too_many_arguments)] // One per field of the v3 header.
+pub fn encrypt_with_fixed_session_and_extensions<R: std::io::Read, W: std::io::Write>(
     mut source: R,
     mut destination: W,
     password: &str,
@@ -65,6 +99,7 @@ pub fn encrypt_with_fixed_session<R: std::io::Read, W: std::io::Write>(
     public_iv: &aescrypt_rs::aliases::Iv16,
     session_iv: &aescrypt_rs::aliases::Iv16,
     session_key: &aescrypt_rs::aliases::Aes256Key32,
+    extensions: &[u8],
 ) -> Result<(), aescrypt_rs::AescryptError> {
     use aes::cipher::KeyInit;
     use aescrypt_rs::aliases::{Aes256Key32, EncryptedSessionBlock48, HmacSha256};
@@ -76,7 +111,7 @@ pub fn encrypt_with_fixed_session<R: std::io::Read, W: std::io::Write>(
     use secure_gate::RevealSecret;
 
     write_header(&mut destination, 3)?;
-    destination.write_all(&V3_CREATED_BY_EXTENSION)?;
+    destination.write_all(extensions)?;
     destination.write_all(&[0x00, 0x00])?;
     write_iterations(&mut destination, iterations, 3)?;
     write_public_iv(&mut destination, public_iv)?;
