@@ -49,13 +49,15 @@ use std::io::Read;
 ///   [`std::io::ErrorKind::Interrupted`], which is retried) while reading any of
 ///   the first five bytes, or reported reading more bytes than it was asked for
 ///   ([`std::io::ErrorKind::InvalidData`]); or the input ends before the three
-///   magic bytes ([`std::io::ErrorKind::UnexpectedEof`]). EOF after `"AES"`, or
-///   after the fourth byte, is **not** an error: it marks a 3- or 4-byte v0
+///   magic bytes, or after a v1–v3 version byte and before its reserved byte
+///   ([`std::io::ErrorKind::UnexpectedEof`]). EOF right after `"AES"`, or after
+///   a `0x00` fourth byte, is **not** an error: it marks a 3- or 4-byte v0
 ///   header.
 /// - [`AescryptError::NotAescrypt`] — the magic is not `b"AES"`.
-/// - [`AescryptError::UnsupportedVersion`] — the version byte exceeds `3`.
+/// - [`AescryptError::UnsupportedVersion`] — the version byte exceeds `3`,
+///   whether or not a fifth byte follows.
 /// - [`AescryptError::MalformedHeader`] — the reserved byte after a v1/v2/v3
-///   version is not `0x00`, or a 4-byte v0 header has a non-zero version byte.
+///   version is not `0x00`.
 ///
 /// # Panics
 ///
@@ -129,16 +131,17 @@ pub fn read_version<R: Read>(mut reader: R) -> Result<u8, AescryptError> {
             }
             Ok(version)
         }
-        1 => {
-            // Only one byte after "AES" → legacy v0 4-byte header
-            if buf[0] == 0 {
-                Ok(0)
-            } else {
-                Err(AescryptError::MalformedHeader(
-                    "invalid v0 header: version byte must be 0x00",
-                ))
-            }
-        }
+        1 => match buf[0] {
+            // Only `0x00` after "AES" → legacy v0 4-byte header
+            0 => Ok(0),
+            // Same answer as with the reserved byte present
+            v if v > 3 => Err(AescryptError::UnsupportedVersion(v)),
+            // A v1–v3 version byte with the reserved byte missing: truncated
+            _ => Err(AescryptError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "input ends before the reserved byte of a v1-v3 header",
+            ))),
+        },
         _ => {
             // EOF after "AES" → classic 3-byte v0 header
             Ok(0)
@@ -250,6 +253,18 @@ mod tests {
         let err = read_version(OneByteAtATime(b"AES\x04\x00")).unwrap_err();
         assert!(
             matches!(err, AescryptError::UnsupportedVersion(4)),
+            "{err:?}"
+        );
+        // Four bytes: a version above 3 is unsupported, not a bad v0 header,
+        // and a v1-v3 version byte without its reserved byte is truncated.
+        let err = read_version(OneByteAtATime(b"AES\x04")).unwrap_err();
+        assert!(
+            matches!(err, AescryptError::UnsupportedVersion(4)),
+            "{err:?}"
+        );
+        let err = read_version(OneByteAtATime(b"AES\x03")).unwrap_err();
+        assert!(
+            matches!(&err, AescryptError::Io(e) if e.kind() == std::io::ErrorKind::UnexpectedEof),
             "{err:?}"
         );
     }

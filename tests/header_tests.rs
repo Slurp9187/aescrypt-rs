@@ -112,11 +112,29 @@ fn v0_4byte_header_zero_byte() {
 }
 
 #[test]
-fn v0_4byte_header_nonzero_byte_rejected() {
-    // v0 legacy 4-byte header with non-zero byte should error
-    let data = b"AES\x01";
-    let err = read_version(Cursor::new(data)).unwrap_err();
-    assert!(matches!(err, AescryptError::MalformedHeader(_)), "{err:?}");
+fn four_byte_header_with_v1_to_v3_version_is_truncated() {
+    // A v1-v3 version byte with its reserved byte missing is a truncated
+    // header, not a malformed v0 one.
+    for data in [b"AES\x01", b"AES\x02", b"AES\x03"] {
+        let err = read_version(Cursor::new(data)).unwrap_err();
+        assert!(
+            matches!(&err, AescryptError::Io(e) if e.kind() == std::io::ErrorKind::UnexpectedEof),
+            "{data:02x?}: {err:?}"
+        );
+    }
+}
+
+#[test]
+fn four_byte_header_with_version_above_3_is_unsupported() {
+    // Same answer as with the reserved byte present, and as `verify`.
+    for v in [4u8, 5, 0x80, 0xFF] {
+        let data = [b'A', b'E', b'S', v];
+        let err = read_version(Cursor::new(data)).unwrap_err();
+        assert!(
+            matches!(err, AescryptError::UnsupportedVersion(got) if got == v),
+            "{v:#04x}: {err:?}"
+        );
+    }
 }
 
 #[test]
@@ -204,23 +222,37 @@ fn decrypt_rejects_nonzero_reserved_byte() {
     );
 }
 
+/// `count` one-byte v2 extensions, each `[0x00, 0x01]` (length 1) plus a
+/// `0x00` payload, then the `[0x00, 0x00]` terminator.
+fn extension_stream(count: usize) -> Vec<u8> {
+    let mut stream: Vec<u8> = Vec::new();
+    for _ in 0..count {
+        stream.extend_from_slice(&[0x00, 0x01, 0x00]);
+    }
+    stream.extend_from_slice(&[0x00, 0x00]);
+    stream
+}
+
 #[test]
 fn too_many_extensions_rejected() {
-    // Craft a byte stream representing 257 one-byte v2 extensions.
-    // Each extension is: [0x00, 0x01] (length=1) + [0x00] (payload), then a final [0x00, 0x00] terminator.
-    // The limit is MAX_EXTENSIONS = 256, so the 257th should trigger a Header error.
-    let mut stream: Vec<u8> = Vec::new();
-    for _ in 0..257 {
-        stream.extend_from_slice(&[0x00, 0x01, 0x00]); // length=1, payload=0x00
-    }
-    stream.extend_from_slice(&[0x00, 0x00]); // terminator
-
+    // The limit is 256, so the 257th extension triggers the error.
+    let stream = extension_stream(257);
     let mut cursor = std::io::Cursor::new(&stream);
     let err = consume_all_extensions(&mut cursor, 2).unwrap_err();
     assert!(
         matches!(err, AescryptError::MalformedHeader(_)),
         "unexpected error: {err:?}"
     );
+}
+
+#[test]
+fn exactly_256_extensions_accepted() {
+    // The boundary: 256 extensions plus the terminator are within the limit,
+    // and the reader stops right after the terminator.
+    let stream = extension_stream(256);
+    let mut cursor = std::io::Cursor::new(&stream);
+    consume_all_extensions(&mut cursor, 2).unwrap();
+    assert_eq!(cursor.position(), stream.len() as u64);
 }
 
 #[test]

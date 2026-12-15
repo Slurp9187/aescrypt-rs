@@ -56,9 +56,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 ///
 /// # Panics
 ///
-/// Never panics on valid or malformed input. The internal `unreachable!` is
-/// guarded by [`crate::decryption::read_file_version`], which clamps the
-/// version to `0..=3`.
+/// Never panics on valid or malformed input.
 ///
 /// # Security
 ///
@@ -101,8 +99,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 /// - HMAC and PKCS#7 padding are compared in constant time
 ///   (`secure-gate`'s `ConstantTimeEq`).
 /// - Pre-authentication parsing is bounded: the header has fixed sizes,
-///   extensions are capped at 256 entries, and the iteration count is clamped
-///   to [`PBKDF2_MAX_ITER`](crate::constants::PBKDF2_MAX_ITER).
+///   extensions are capped at 256 entries, and an iteration count above
+///   [`PBKDF2_MAX_ITER`](crate::constants::PBKDF2_MAX_ITER) is rejected.
 /// - **v0–v2 length malleability (inherent to the legacy format)**: the
 ///   final-block length ("modulo") byte — the 5th header byte for v0, the
 ///   trailer byte for v1/v2 — is **not** covered by any HMAC in the original
@@ -188,7 +186,7 @@ where
         &mut output,
         &session.session_iv,
         &session.session_key,
-        session.stream_config(),
+        session.stream_config()?,
     )?;
 
     Ok(())
@@ -296,7 +294,7 @@ where
 {
     let session = open_session(&mut input, password)?;
     let payload_start = input.stream_position()?;
-    let config = session.stream_config();
+    let config = session.stream_config()?;
 
     let verified = verify_ciphertext_stream(
         &mut input,
@@ -403,7 +401,7 @@ where
         &mut input,
         &session.session_iv,
         &session.session_key,
-        session.stream_config(),
+        session.stream_config()?,
     )?;
     Ok(DecryptOutcome {
         version: session.version,
@@ -472,20 +470,22 @@ pub(crate) struct SessionState {
 impl SessionState {
     /// The per-version stream configuration for the payload.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Never: `version` comes from [`read_file_version`], which rejects
-    /// anything above 3.
-    pub(crate) fn stream_config(&self) -> StreamConfig {
-        match self.version {
+    /// [`AescryptError::UnsupportedVersion`] for a version above 3. Not
+    /// reachable: `version` comes from [`read_file_version`], which rejects
+    /// those first. It is an error rather than a panic so the library has no
+    /// panic path at all on input.
+    pub(crate) fn stream_config(&self) -> Result<StreamConfig, AescryptError> {
+        Ok(match self.version {
             0 => StreamConfig::V0 {
                 reserved_modulo: self.reserved_modulo,
             },
             1 => StreamConfig::V1,
             2 => StreamConfig::V2,
             3 => StreamConfig::V3,
-            _ => unreachable!("file_version validated in read_file_version"),
-        }
+            v => return Err(AescryptError::UnsupportedVersion(v)),
+        })
     }
 }
 

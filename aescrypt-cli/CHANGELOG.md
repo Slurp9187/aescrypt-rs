@@ -24,6 +24,11 @@ No change to flags or exit codes.
   header)`, and a bad iteration count names the count and the accepted
   range.
 
+### Fixed
+
+- A read interrupted by a signal while encrypting or decrypting is retried
+  instead of failing the file. The fix is in `aescrypt-rs` 0.3.0.
+
 ### Documentation
 
 - The README no longer calls the 600,000 `--iterations` default the official

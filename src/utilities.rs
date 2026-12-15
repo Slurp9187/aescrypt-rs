@@ -87,8 +87,9 @@ pub const fn xor_blocks(block_a: &[u8], block_b: &[u8], output: &mut [u8]) {
 ///
 /// # Errors
 ///
-/// The first error `reader` returns, unchanged; bytes read before it are kept
-/// in `buf` but not counted. `ErrorKind::Interrupted` is not retried.
+/// The first error `reader` returns other than `ErrorKind::Interrupted`, which
+/// is retried, unchanged; bytes read before it are kept in `buf` but not
+/// counted.
 #[inline(always)]
 pub(crate) fn read_until_full<R: std::io::Read>(
     reader: &mut R,
@@ -99,6 +100,7 @@ pub(crate) fn read_until_full<R: std::io::Read>(
         match reader.read(&mut buf[total..]) {
             Ok(0) => break,
             Ok(k) => total += k,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
         }
     }

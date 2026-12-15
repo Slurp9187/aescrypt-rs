@@ -19,15 +19,14 @@ The JSON files contain known plaintext/ciphertext pairs for cryptographic verifi
 - `test_vectors_v1.json` - AES Crypt v1 format test vectors (21 vectors)
 - `test_vectors_v2.json` - AES Crypt v2 format test vectors (21 vectors)
 - `test_vectors_v3.json` - AES Crypt v3 format test vectors (21 vectors)
-- `deterministic_test_vectors_v3.json` - Deterministic v3 test vectors (42 vectors)
+- `deterministic_test_vectors_v3.json` - Deterministic v3 test vectors, made with fixed salts and IVs (21 vectors)
 
 Each JSON file contains an array of objects with:
 - `plaintext`: The original unencrypted data (string)
 - `ciphertext_hex`: The encrypted data in hexadecimal format (string)
 
-These vectors are used by multiple test files:
+These vectors are used by:
 - `tests/vector_tests.rs` - Vector-based encryption/decryption tests
-- `tests/convert_tests.rs` - Legacy conversion tests
 - `tests/header_tests.rs` - Header parsing tests
 - `tests/file_ops_tests.rs` - File I/O tests
 
@@ -64,20 +63,17 @@ The `aes_test_files/` directory contains actual encrypted files generated from t
 
 These files are used by `tests/file_ops_tests.rs` for integration testing of:
 - Direct file decryption
-- File-based conversion/upgrade (v0/v1/v2 → v3)
-- Password rotation
-- Batch operations
-- Real-world file I/O scenarios
+- Round trips through real files
+- Re-encrypting v0/v1/v2 files as v3
 
-## Generation Scripts
+`tests/verified_decrypt_tests.rs` also checks `decrypt_verified` and `verify`
+against every one of them.
 
-The `scripts/` directory contains Python scripts used to generate these test files:
+## Generation Script
 
-- `generate_test_files_all_versions.py` - Generates all test files for all versions
-- `generate_v0_test_files.py` - Generates v0 test files
-- `generate_v1_test_files.py` - Generates v1 test files
-- `generate_v2_test_files.py` - Generates v2 test files
-- `generate_v3_test_files.py` - Generates v3 test files
+[`scripts/generate_test_files.py`](scripts/generate_test_files.py) writes the
+`.aes` files in `aes_test_files/` from the JSON vectors, for v0–v3 and the
+deterministic v3 set.
 
 ## Usage in Tests
 
@@ -93,9 +89,7 @@ The JSON test vectors are loaded and used in `tests/vector_tests.rs` to verify:
 
 The `.aes` files are used in `tests/file_ops_tests.rs` to test:
 - Decryption of actual encrypted files
-- File-based conversion operations
-- Password rotation on real files
-- Batch encryption/decryption with file I/O
+- Round trips and re-encryption as v3 through real files
 
 ## Notes
 

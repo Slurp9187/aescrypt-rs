@@ -37,10 +37,10 @@ use std::io::Read;
 ///
 /// # Panics
 ///
-/// Never panics on valid input. The internal `expect` calls on `setup_key`
-/// (`"setup_key is always 32 bytes"`) and on `computed_hmac`
-/// (`"computed hmac is 32 bytes"`) are structural invariants of
-/// [`Aes256Key32`] and HMAC-SHA256.
+/// Never panics on valid or malformed input. The one internal `expect`, on
+/// building the HMAC from `setup_key` (`"setup_key is always 32 bytes"`),
+/// cannot fail: HMAC accepts a key of any length, and [`Aes256Key32`] is 32
+/// bytes besides.
 ///
 /// # Security
 ///
@@ -95,9 +95,9 @@ where
         mac.update(&[file_version]); // v3 spec: version byte included in session HMAC
     }
 
-    let computed_hmac = mac.finalize().into_bytes();
-    let computed_hmac_fixed =
-        SessionHmacTag32::try_from(computed_hmac.as_ref()).expect("computed hmac is 32 bytes");
+    // The 32-byte length is in the type, so there is no length check to fail.
+    let computed_hmac: [u8; 32] = mac.finalize().into_bytes().into();
+    let computed_hmac_fixed = SessionHmacTag32::new(computed_hmac);
     let hmac_valid = computed_hmac_fixed.ct_eq(&expected_hmac);
     if !hmac_valid {
         return Err(AescryptError::SessionAuthFailed);

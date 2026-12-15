@@ -42,7 +42,9 @@ use aescrypt_rs::{
 use clap::{ArgGroup, Parser};
 use secure_gate::RevealSecret;
 
+#[doc(hidden)]
 pub use error::{CliError, ReadState};
+#[doc(hidden)]
 pub use password::{
     CommandSource, FileSource, GENERATED_LEN, PASSWORD_FILE_LIMIT, PasswordSource, SHORT_PASSWORD,
     TtyPrompt, generate_passphrase,
@@ -90,6 +92,7 @@ const SUFFIX: &str = "aes";
 ///
 /// Passwords are read from the terminal, --password-command or --password-file.
 /// There is deliberately no option that takes a password directly.
+#[doc(hidden)]
 #[derive(Debug, Parser)]
 #[command(name = "aescrypt-cli", version = version(), about, after_help = HELP_FOOTER)]
 #[command(group(ArgGroup::new("mode").required(true).args(["encrypt", "decrypt"])))]
