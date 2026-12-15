@@ -319,20 +319,107 @@ where
         &verified,
     )?;
 
+    // Pass 1 computed the length from the ciphertext alone; pass 2 counted
+    // what it wrote. They follow the same rule, so any difference is a bug in
+    // this crate, not something input can cause. Debug-only: release builds
+    // never panic on input.
+    debug_assert_eq!(verified.plaintext_len, counted.written);
+
     Ok(DecryptOutcome {
         version: session.version,
         plaintext_len: counted.written,
     })
 }
 
-/// What [`decrypt_verified`] reports on success. Holds no secret.
+/// Checks an AES Crypt v0–v3 file against `password` without decrypting it
+/// to anywhere: verifies the session block, the payload HMAC and, for v3, the
+/// PKCS#7 padding, and reports the format version and the plaintext length.
+///
+/// One pass over `input`, which only has to be [`Read`]: unlike
+/// [`decrypt_verified`], no `Seek` is needed, so stdin and pipes work. No
+/// plaintext is written or returned. Use it to check that a backup is intact
+/// and that a password is the right one.
+///
+/// On `Ok`, [`decrypt_verified`] and [`decrypt`] on the same input with the
+/// same password succeed and write exactly
+/// [`plaintext_len`](DecryptOutcome::plaintext_len) bytes, provided the
+/// input does not change in between.
+///
+/// # Errors
+///
+/// The same errors as [`decrypt`], in the same order:
+/// [`AescryptError::SessionAuthFailed`] for a wrong password (v1–v3),
+/// [`AescryptError::PayloadAuthFailed`] for damaged or tampered data (for v0,
+/// also a wrong password), [`AescryptError::MalformedTrailer`] for a
+/// truncated file, [`AescryptError::InvalidPadding`] for authentic data with
+/// bad v3 padding, plus the header and I/O errors.
+///
+/// # Panics
+///
+/// Never panics on valid or malformed input; see [`decrypt`].
+///
+/// # Security
+///
+/// What a successful check proves is the same as for [`decrypt_verified`]:
+/// every byte for all versions, and the exact length only for v3 (see
+/// [`DecryptOutcome::length_authenticated`]).
+///
+/// The cost is one key derivation plus one HMAC pass over the payload; for
+/// v3, one AES block is decrypted to check the padding, inside a wrapper that
+/// is wiped and never written. A wrong password fails at the session block,
+/// before the payload is read, exactly as in [`decrypt`], so `verify` is no
+/// faster a password-guessing oracle than decryption: the PBKDF2 or ACKDF
+/// derivation dominates every guess.
+///
+/// # Examples
+///
+/// ```
+/// use aescrypt_rs::{encrypt, verify, AescryptError};
+/// use std::io::Cursor;
+///
+/// let mut ciphertext = Vec::new();
+/// encrypt(Cursor::new(b"hello"), &mut ciphertext, "pw", 1)?;
+///
+/// let outcome = verify(Cursor::new(&ciphertext), "pw")?;
+/// assert_eq!((outcome.version, outcome.plaintext_len), (3, 5));
+///
+/// // The wrong password fails at the session block.
+/// let err = verify(Cursor::new(&ciphertext), "wrong").unwrap_err();
+/// assert!(matches!(err, AescryptError::SessionAuthFailed));
+///
+/// // A flipped ciphertext byte fails at the payload HMAC.
+/// let last = ciphertext.len() - 33; // the last ciphertext byte, before the 32-byte tag
+/// ciphertext[last] ^= 1;
+/// let err = verify(Cursor::new(&ciphertext), "pw").unwrap_err();
+/// assert!(matches!(err, AescryptError::PayloadAuthFailed));
+/// # Ok::<(), AescryptError>(())
+/// ```
+pub fn verify<R>(mut input: R, password: &str) -> Result<DecryptOutcome, AescryptError>
+where
+    R: Read,
+{
+    let session = open_session(&mut input, password)?;
+    let verified = verify_ciphertext_stream(
+        &mut input,
+        &session.session_iv,
+        &session.session_key,
+        session.stream_config(),
+    )?;
+    Ok(DecryptOutcome {
+        version: session.version,
+        plaintext_len: verified.plaintext_len,
+    })
+}
+
+/// What [`decrypt_verified`] and [`verify`] report on success. Holds no secret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DecryptOutcome {
     /// The file's format version, `0..=3`. Anything below 3 is a legacy file
     /// a caller may want to re-encrypt.
     pub version: u8,
-    /// Plaintext bytes written to the output.
+    /// Length of the plaintext in bytes: what [`decrypt_verified`] wrote, or
+    /// for [`verify`], which writes nothing, what decryption would write.
     pub plaintext_len: u64,
 }
 

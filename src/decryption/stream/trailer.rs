@@ -30,6 +30,17 @@ pub(crate) fn extract_hmac_scattered(ctx: &DecryptionContext) -> (Trailer32, u8)
     (expected, modulo_byte)
 }
 
+/// How many bytes of the final block are data in a v0–v2 file: the low four
+/// bits of the modulo byte, where 0 means all 16. Shared by
+/// [`write_final_modulo`] and `verify_ciphertext_stream` so the two cannot
+/// disagree.
+pub(crate) fn modulo_final_len(modulo: u8) -> usize {
+    match modulo & 0x0F {
+        0 => 16,
+        n => n as usize,
+    }
+}
+
 /// Write final plaintext block using legacy modulo padding (v0, v1, v2)
 #[inline(always)]
 pub(crate) fn write_final_modulo<W: Write>(
@@ -38,11 +49,7 @@ pub(crate) fn write_final_modulo<W: Write>(
     modulo: u8,
 ) -> Result<(), AescryptError> {
     if ctx.need_write_plaintext {
-        let len = if (modulo & 0x0F) == 0 {
-            16
-        } else {
-            (modulo & 0x0F) as usize
-        };
+        let len = modulo_final_len(modulo);
         ctx.plaintext_block
             .with_secret(|pb| output.write_all(&pb[..len]))?;
     }

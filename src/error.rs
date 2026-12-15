@@ -54,8 +54,8 @@ use thiserror::Error;
 ///
 /// [`crate::decrypt()`] writes plaintext before it checks the payload HMAC.
 /// When it returns any error, discard what it wrote.
-/// [`crate::decrypt_verified()`] writes nothing on an authentication
-/// failure.
+/// [`crate::decrypt_verified()`] and [`crate::verify()`] write nothing on an
+/// authentication failure.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum AescryptError {

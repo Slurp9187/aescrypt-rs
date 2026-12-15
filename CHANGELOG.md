@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Breaking: errors are typed. Every failure has its own `AescryptError` variant,
 so callers match on the variant instead of comparing message text.
 
+### Added
+
+- `verify(input, password) -> Result<DecryptOutcome, AescryptError>`: checks
+  the session block, the payload HMAC and the v3 padding without writing any
+  plaintext, and reports the version and plaintext length. One pass over a
+  plain `Read`, so it needs no `Seek`. It fails with the same errors as
+  `decrypt`, in the same order.
+- `decrypt_verified` checks in debug builds that the length its first pass
+  computes equals what its second pass writes.
+
 ### Changed (breaking)
 
 - `AescryptError` is `#[non_exhaustive]`; a `match` on it needs a wildcard arm.

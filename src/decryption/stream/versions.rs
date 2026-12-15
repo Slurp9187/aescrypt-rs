@@ -5,8 +5,8 @@ use crate::aliases::HmacSha256;
 use crate::aliases::{Aes256Key32, Iv16, Trailer32};
 use crate::decryption::stream::context::DecryptionContext;
 use crate::decryption::stream::trailer::{
-    extract_hmac_scattered, extract_hmac_simple, validate_final_pkcs7, write_final_modulo,
-    write_final_pkcs7,
+    extract_hmac_scattered, extract_hmac_simple, modulo_final_len, validate_final_pkcs7,
+    write_final_modulo, write_final_pkcs7,
 };
 use crate::error::AescryptError;
 use aes::Aes256Dec;
@@ -108,12 +108,29 @@ fn read_trailer(
 }
 
 /// What pass 1 of [`crate::decrypt_verified()`] verified: the payload tag
-/// and the final-block modulo byte (`None` for v3). Pass 2 must see the same.
+/// and the final-block modulo byte (`None` for v3), which pass 2 must see
+/// again, and the plaintext length the verified ciphertext decrypts to.
 pub(crate) struct VerifiedTrailer {
     /// The payload HMAC tag, already checked against the ciphertext.
     tag: Trailer32,
     /// The final-block modulo byte, `None` for v3.
     modulo: Option<u8>,
+    /// Plaintext bytes the ciphertext decrypts to; see [`plaintext_len`].
+    pub(crate) plaintext_len: u64,
+}
+
+/// The plaintext length of a payload of `blocks` ciphertext blocks whose
+/// final block carries `final_len` bytes of data.
+///
+/// The same rule the write path follows: every block but the last is 16
+/// bytes, and an empty payload is 0 bytes.
+fn plaintext_len(blocks: u64, final_len: usize) -> u64 {
+    match blocks.checked_sub(1) {
+        // `final_len` is at most 16, and `blocks` counts 16-byte blocks of
+        // input that was read, so this cannot overflow a u64.
+        Some(full) => full * 16 + final_len as u64,
+        None => 0,
+    }
 }
 
 /// Pass 1 of [`crate::decrypt_verified()`]: streams the ciphertext through
@@ -146,13 +163,20 @@ where
     let (tag, modulo) = read_trailer(&ctx, config)?;
     verify_payload_hmac(hmac, &tag)?;
 
-    if let StreamConfig::V3 = config {
-        let cipher = encryption_key.with_secret(|key| Aes256Dec::new(key.into()));
-        ctx.decrypt_final_block(&cipher);
-        validate_final_pkcs7(&ctx)?;
-    }
+    let final_len = match modulo {
+        Some(modulo_byte) => modulo_final_len(modulo_byte),
+        None => {
+            let cipher = encryption_key.with_secret(|key| Aes256Dec::new(key.into()));
+            ctx.decrypt_final_block(&cipher);
+            validate_final_pkcs7(&ctx)?
+        }
+    };
 
-    Ok(VerifiedTrailer { tag, modulo })
+    Ok(VerifiedTrailer {
+        tag,
+        modulo,
+        plaintext_len: plaintext_len(ctx.blocks, final_len),
+    })
 }
 
 /// Pass 2 of [`crate::decrypt_verified()`]: [`decrypt_ciphertext_stream`],
