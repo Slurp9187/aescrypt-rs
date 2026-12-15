@@ -49,8 +49,10 @@ use std::io::Read;
 ///   bytes could be read (the trailing 1–2 bytes are read with `read`, not
 ///   `read_exact`, so EOF after `"AES"` is **not** an error and is reported as
 ///   v0).
-/// - [`AescryptError::Header`] — the magic is not `b"AES"`, the version byte
-///   exceeds `3`, or the reserved byte after a v1/v2/v3 version is not `0x00`.
+/// - [`AescryptError::NotAescrypt`] — the magic is not `b"AES"`.
+/// - [`AescryptError::UnsupportedVersion`] — the version byte exceeds `3`.
+/// - [`AescryptError::MalformedHeader`] — the reserved byte after a v1/v2/v3
+///   version is not `0x00`, or a 4-byte v0 header has a non-zero version byte.
 ///
 /// # Panics
 ///
@@ -99,9 +101,7 @@ pub fn read_version<R: Read>(mut reader: R) -> Result<u8, AescryptError> {
     reader.read_exact(&mut magic).map_err(AescryptError::Io)?;
 
     if magic != [b'A', b'E', b'S'] {
-        return Err(AescryptError::Header(
-            "Not an AES Crypt file: invalid magic".into(),
-        ));
+        return Err(AescryptError::NotAescrypt);
     }
 
     let mut buf = [0u8; 2];
@@ -111,13 +111,11 @@ pub fn read_version<R: Read>(mut reader: R) -> Result<u8, AescryptError> {
             let reserved = buf[1];
 
             if version > 3 {
-                return Err(AescryptError::Header(format!(
-                    "Unsupported version: {version}"
-                )));
+                return Err(AescryptError::UnsupportedVersion(version));
             }
             if version >= 1 && reserved != 0x00 {
-                return Err(AescryptError::Header(
-                    "Invalid header: reserved byte != 0x00".into(),
+                return Err(AescryptError::MalformedHeader(
+                    "invalid header: reserved byte must be 0x00 for v1–v3",
                 ));
             }
             Ok(version)
@@ -127,8 +125,8 @@ pub fn read_version<R: Read>(mut reader: R) -> Result<u8, AescryptError> {
             if buf[0] == 0 {
                 Ok(0)
             } else {
-                Err(AescryptError::Header(
-                    "Invalid v0 header: version byte not zero".into(),
+                Err(AescryptError::MalformedHeader(
+                    "invalid v0 header: version byte must be 0x00",
                 ))
             }
         }
@@ -170,9 +168,6 @@ mod tests {
     #[test]
     fn invalid_magic() {
         let err = read_version(Cursor::new(b"XYZ\x03\x00")).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Header error: Not an AES Crypt file: invalid magic"
-        );
+        assert!(matches!(err, AescryptError::NotAescrypt), "{err:?}");
     }
 }

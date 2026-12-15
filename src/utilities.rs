@@ -1,23 +1,26 @@
 //! Low-level utility functions used by the encryption and decryption pipelines.
 //!
-//! Most callers will not need anything from this module directly; the helpers
-//! are exposed because they are useful when composing custom v0–v2 read flows
-//! ([`utf8_to_utf16le`]) or custom CBC pipelines ([`xor_blocks`]).
+//! Most callers will not need anything from this module directly;
+//! [`xor_blocks`] is exposed because it is useful when composing custom CBC
+//! pipelines. The password re-encoding for v0–v2 (`utf8_to_utf16le`) is
+//! internal since 0.3.0; [`crate::derive_ackdf_key`] does it for callers.
 
-use crate::error::AescryptError;
-
-/// Re-encodes UTF-8 password bytes as a UTF-16-LE byte vector.
+/// Re-encodes a password as a UTF-16-LE byte vector.
 ///
 /// AES Crypt v0–v2 ACKDF hashes passwords as little-endian UTF-16 code units;
-/// this helper performs the conversion inside [`crate::derive_ackdf_key`] but
-/// is also useful for callers building custom legacy decryption flows.
+/// this helper performs the conversion inside [`crate::derive_ackdf_key`].
+///
+/// Crate-private since 0.3.0. It returns the password's UTF-16-LE copy as a
+/// plain `Vec<u8>`, and a copy handed to outside code is beyond this crate's
+/// reach to wipe; keeping the function internal means every copy is wrapped
+/// by its one caller.
 ///
 /// The output `Vec<u8>` length is always twice the number of UTF-16 code units
-/// produced from `input_utf8` — i.e. **bytes**, not code units.
+/// produced from `input` — i.e. **bytes**, not code units. A character outside
+/// the Basic Multilingual Plane becomes a surrogate pair (four bytes).
 ///
-/// # Errors
-///
-/// - [`AescryptError::Crypto`] — `input_utf8` is not valid UTF-8.
+/// Takes `&str`, so the input is valid UTF-8 by construction and the
+/// conversion cannot fail.
 ///
 /// # Panics
 ///
@@ -25,39 +28,19 @@ use crate::error::AescryptError;
 ///
 /// # Security
 ///
-/// Returns a plain `Vec<u8>` (not a [`secure-gate`] alias). When this function
-/// is called from [`crate::derive_ackdf_key`] the output is immediately wrapped
-/// in `Dynamic<Vec<u8>>`. External callers that pass through real passwords
-/// should also wrap the output in a zeroizing container before letting it
-/// drop, otherwise the UTF-16-LE password copy lingers on the heap until the
-/// allocator overwrites it.
-///
-/// # Examples
-///
-/// ```
-/// use aescrypt_rs::utilities::utf8_to_utf16le;
-///
-/// let utf8_bytes = b"Hello";
-/// let utf16le = utf8_to_utf16le(utf8_bytes)?;
-/// assert_eq!(
-///     utf16le,
-///     [0x48, 0x00, 0x65, 0x00, 0x6C, 0x00, 0x6C, 0x00, 0x6F, 0x00]
-/// );
-/// # Ok::<(), aescrypt_rs::AescryptError>(())
-/// ```
+/// Returns a plain `Vec<u8>` (not a [`secure-gate`] alias), allocated at its
+/// exact final size so it never reallocates and leaves no partial copies.
+/// [`crate::derive_ackdf_key`], the only caller, moves it straight into a
+/// `Dynamic<Vec<u8>>`, which zeroizes it on drop.
 ///
 /// [`secure-gate`]: https://github.com/Slurp9187/secure-gate
 #[inline(always)]
-pub fn utf8_to_utf16le(input_utf8: &[u8]) -> Result<Vec<u8>, AescryptError> {
-    let utf8_str = std::str::from_utf8(input_utf8)
-        .map_err(|_| AescryptError::Crypto("password is not valid UTF-8".into()))?;
-
-    let mut output = Vec::with_capacity(utf8_str.encode_utf16().count() * 2);
-    for code_unit in utf8_str.encode_utf16() {
+pub(crate) fn utf8_to_utf16le(input: &str) -> Vec<u8> {
+    let mut output = Vec::with_capacity(input.encode_utf16().count() * 2);
+    for code_unit in input.encode_utf16() {
         output.extend_from_slice(&code_unit.to_le_bytes());
     }
-
-    Ok(output)
+    output
 }
 
 /// XORs the first 16 bytes of `block_a` and `block_b` into the first 16 bytes
@@ -120,4 +103,120 @@ pub(crate) fn read_until_full<R: std::io::Read>(
         }
     }
     Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf8_to_utf16le_ascii() {
+        let input = "hello";
+        let result = utf8_to_utf16le(input);
+
+        // "hello" in UTF-16LE: h(0x68,0x00) e(0x65,0x00) l(0x6C,0x00) l(0x6C,0x00) o(0x6F,0x00)
+        let expected = vec![0x68, 0x00, 0x65, 0x00, 0x6C, 0x00, 0x6C, 0x00, 0x6F, 0x00];
+        assert_eq!(result, expected);
+    }
+
+    #[test]
+    fn utf8_to_utf16le_empty() {
+        let input = "";
+        let result = utf8_to_utf16le(input);
+        assert_eq!(result, Vec::<u8>::new());
+    }
+
+    #[test]
+    fn utf8_to_utf16le_unicode() {
+        let input = "パスワード";
+        let result = utf8_to_utf16le(input);
+
+        // Should be valid UTF-16LE encoding
+        assert!(!result.is_empty());
+        assert_eq!(result.len() % 2, 0, "UTF-16LE should have even length");
+
+        // Verify we can decode it back
+        let utf16: Vec<u16> = result
+            .chunks_exact(2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        let decoded = String::from_utf16(&utf16).unwrap();
+        assert_eq!(decoded, "パスワード");
+    }
+
+    #[test]
+    fn utf8_to_utf16le_emoji() {
+        let input = "🔐💻";
+        let result = utf8_to_utf16le(input);
+
+        // Emojis are surrogate pairs in UTF-16
+        assert!(!result.is_empty());
+        assert_eq!(result.len() % 2, 0);
+
+        // Verify we can decode it back
+        let utf16: Vec<u16> = result
+            .chunks_exact(2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        let decoded = String::from_utf16(&utf16).unwrap();
+        assert_eq!(decoded, "🔐💻");
+    }
+
+    /// Byte-exact against the standard library's UTF-16 encoder, including a
+    /// character outside the Basic Multilingual Plane (a surrogate pair) and a
+    /// decomposed accent, which must pass through unnormalized.
+    #[test]
+    fn utf8_to_utf16le_matches_std_encoder() {
+        for input in ["pässwörd €🔑", "a\u{0308}", "\u{1F511}"] {
+            let expected: Vec<u8> = input.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            assert_eq!(utf8_to_utf16le(input), expected, "{input:?}");
+        }
+        // U+1F511 is the surrogate pair D83D DD11.
+        assert_eq!(utf8_to_utf16le("\u{1F511}"), [0x3D, 0xD8, 0x11, 0xDD]);
+    }
+
+    #[test]
+    fn utf8_to_utf16le_various_unicode() {
+        let test_cases = vec![
+            "A",
+            "AB",
+            "Hello",
+            "中文",    // Chinese characters
+            "русский", // Cyrillic
+            "🌍",      // Emoji
+            "test123!@#",
+        ];
+
+        for input_str in test_cases {
+            let input = input_str;
+            let result = utf8_to_utf16le(input);
+
+            // Verify it's valid UTF-16LE by decoding it back
+            assert_eq!(
+                result.len() % 2,
+                0,
+                "UTF-16LE should have even length for: {}",
+                input_str
+            );
+            let utf16: Vec<u16> = result
+                .chunks_exact(2)
+                .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+                .collect();
+            let decoded = String::from_utf16(&utf16).unwrap();
+            assert_eq!(decoded, input_str, "Round-trip failed for: {}", input_str);
+        }
+    }
+
+    #[test]
+    fn utf8_to_utf16le_special_chars() {
+        let input = "!@#$%^&*()_+-=[]{}|;':\",./<>?";
+        let result = utf8_to_utf16le(input);
+
+        // All ASCII special chars should encode to their ASCII value + 0x00
+        assert_eq!(result.len(), input.len() * 2);
+        for (i, &byte) in input.as_bytes().iter().enumerate() {
+            assert_eq!(result[i * 2], byte);
+            assert_eq!(result[i * 2 + 1], 0x00);
+        }
+    }
 }

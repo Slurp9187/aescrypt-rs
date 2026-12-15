@@ -23,7 +23,8 @@ pub const AESCRYPT_LATEST_VERSION: u8 = 3;
 /// The unit is **iterations** (one PBKDF2-HMAC-SHA512 round per count). Values
 /// below this bound are rejected by [`crate::encrypt()`] and the
 /// [`crate::encryption::write_iterations`] / [`crate::encryption::derive_setup_key`]
-/// helpers with [`AescryptError::Header`](crate::AescryptError::Header).
+/// helpers with
+/// [`AescryptError::IterationsOutOfRange`](crate::AescryptError::IterationsOutOfRange).
 ///
 /// # Security
 ///
@@ -48,7 +49,8 @@ pub const PBKDF2_MIN_ITER: u32 = 1;
 ///
 /// Files declaring more than `PBKDF2_MAX_ITER` are rejected by
 /// [`crate::decryption::read_kdf_iterations`] and [`crate::encrypt()`] with
-/// [`AescryptError::Header`](crate::AescryptError::Header). This bound exists to
+/// [`AescryptError::IterationsOutOfRange`](crate::AescryptError::IterationsOutOfRange).
+/// This bound exists to
 /// prevent `iterations = u32::MAX` denial-of-service inputs.
 pub const PBKDF2_MAX_ITER: u32 = 5_000_000;
 

@@ -33,8 +33,7 @@ use std::io::Read;
 ///
 /// - [`AescryptError::Io`] — reader error while consuming the encrypted block
 ///   or HMAC tag.
-/// - [`AescryptError::Header`] — session HMAC mismatch
-///   (`"session data corrupted or tampered (HMAC mismatch)"`).
+/// - [`AescryptError::SessionAuthFailed`] — session HMAC mismatch.
 ///
 /// # Panics
 ///
@@ -101,9 +100,7 @@ where
         SessionHmacTag32::try_from(computed_hmac.as_ref()).expect("computed hmac is 32 bytes");
     let hmac_valid = computed_hmac_fixed.ct_eq(&expected_hmac);
     if !hmac_valid {
-        return Err(AescryptError::Header(
-            "session data corrupted or tampered (HMAC mismatch)".into(),
-        ));
+        return Err(AescryptError::SessionAuthFailed);
     }
 
     // Decrypt directly into secure output buffers

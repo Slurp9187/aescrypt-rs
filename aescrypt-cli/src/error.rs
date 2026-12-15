@@ -103,9 +103,9 @@ impl CliError {
         match self {
             Self::Crypto {
                 decrypt: Some(state),
-                source: AescryptError::Header(msg),
+                source,
                 ..
-            } => is_wrong_password_msg(msg, state.version),
+            } => is_wrong_password(source, state.version),
             _ => false,
         }
     }
@@ -123,10 +123,9 @@ pub struct ReadState {
 /// Library errors in words a user can act on, with the library's own message
 /// kept in parentheses.
 ///
-/// The library's messages are not a stable API, so this matches whole strings
-/// and falls back to the raw message for anything it does not recognize.
-/// `tests/run.rs` triggers each case for real, so a wording change in the
-/// library fails a test rather than silently mislabelling errors.
+/// Matches on the error's variant, never on its message text, and falls back
+/// to the library's message for anything it has no hint for. `tests/run.rs`
+/// triggers each case for real, so a hint that goes missing fails a test.
 ///
 /// What an HMAC failure means depends on the version. v1-v3 check the password
 /// against the session block first; a payload HMAC failure after that means the
@@ -140,7 +139,8 @@ fn describe(e: &AescryptError, decrypt: Option<&ReadState>) -> String {
     let Some(state) = decrypt else {
         return e.to_string();
     };
-    let msg = match e {
+    let version = state.version;
+    let hint = match e {
         AescryptError::Io(io) if io.kind() == io::ErrorKind::UnexpectedEof => {
             return if state.bytes == 0 {
                 "the file is empty".to_string()
@@ -148,42 +148,34 @@ fn describe(e: &AescryptError, decrypt: Option<&ReadState>) -> String {
                 format!("the file is truncated or damaged ({io})")
             };
         }
-        AescryptError::Header(msg) => msg,
-        other => return other.to_string(),
-    };
-    let version = state.version;
-    let hint = match msg.as_str() {
-        _ if is_wrong_password_msg(msg, version) => {
+        _ if is_wrong_password(e, version) => {
             if version == Some(0) {
                 "wrong password, or the file is damaged or was tampered with"
             } else {
                 "wrong password, or the file header is damaged"
             }
         }
-        "HMAC verification failed" => {
+        AescryptError::PayloadAuthFailed => {
             "the file is damaged or was tampered with (the password was correct)"
         }
-        "v0: expected 32-byte HMAC trailer"
-        | "v1/v2: expected 33-byte trailer"
-        | "v3: expected 32-byte HMAC trailer"
-        | "v3: missing final plaintext block" => "the file is truncated or damaged",
-        "v3: invalid PKCS#7 padding" => "the file is damaged or was tampered with",
-        "input changed between verification and decryption" => {
+        AescryptError::MalformedTrailer(_) => "the file is truncated or damaged",
+        AescryptError::InvalidPadding => "the file is damaged or was tampered with",
+        AescryptError::InputChanged => {
             "the file changed while it was being decrypted; no output was kept"
         }
         _ => return e.to_string(),
     };
-    format!("{hint} ({msg})")
+    format!("{hint} ({e})")
 }
 
-/// Whether a library header message means the password was wrong: the
-/// session-block HMAC (v1–v3), or for v0, which has no session block, the
-/// payload HMAC (so for v0 it may also mean damage). `describe` and
+/// Whether a library error means the password was wrong: the session-block
+/// HMAC (v1–v3), or for v0, which has no session block, the payload HMAC (so
+/// for v0 it may also mean damage). `describe` and
 /// [`CliError::is_wrong_password`] both use this, so they cannot disagree.
-fn is_wrong_password_msg(msg: &str, version: Option<u8>) -> bool {
-    match msg {
-        "session data corrupted or tampered (HMAC mismatch)" => true,
-        "HMAC verification failed" => version == Some(0),
+fn is_wrong_password(e: &AescryptError, version: Option<u8>) -> bool {
+    match e {
+        AescryptError::SessionAuthFailed => true,
+        AescryptError::PayloadAuthFailed => version == Some(0),
         _ => false,
     }
 }
@@ -195,46 +187,34 @@ mod tests {
     /// Exit code 3 and the "wrong password" wording come from one predicate.
     #[test]
     fn wrong_password_agrees_with_message() {
-        let cases = [
-            (
-                "session data corrupted or tampered (HMAC mismatch)",
-                3,
-                true,
-            ),
-            (
-                "session data corrupted or tampered (HMAC mismatch)",
-                1,
-                true,
-            ),
-            ("HMAC verification failed", 0, true),
-            ("HMAC verification failed", 2, false),
-            ("HMAC verification failed", 3, false),
-            ("v3: invalid PKCS#7 padding", 3, false),
-            (
-                "input changed between verification and decryption",
-                0,
-                false,
-            ),
-            (
-                "input changed between verification and decryption",
-                3,
-                false,
-            ),
+        // `AescryptError` is not `Clone` (it wraps `io::Error`), so each
+        // case builds its error.
+        /// Builds the error, the file version, and whether it means a wrong password.
+        type Case = (fn() -> AescryptError, u8, bool);
+        let cases: [Case; 8] = [
+            (|| AescryptError::SessionAuthFailed, 3, true),
+            (|| AescryptError::SessionAuthFailed, 1, true),
+            (|| AescryptError::PayloadAuthFailed, 0, true),
+            (|| AescryptError::PayloadAuthFailed, 2, false),
+            (|| AescryptError::PayloadAuthFailed, 3, false),
+            (|| AescryptError::InvalidPadding, 3, false),
+            (|| AescryptError::InputChanged, 0, false),
+            (|| AescryptError::InputChanged, 3, false),
         ];
-        for (msg, version, expected) in cases {
+        for (make, version, expected) in cases {
             let e = CliError::Crypto {
                 path: "f.aes".into(),
                 decrypt: Some(ReadState {
                     version: Some(version),
                     bytes: 100,
                 }),
-                source: AescryptError::Header(msg.into()),
+                source: make(),
             };
-            assert_eq!(e.is_wrong_password(), expected, "{msg} v{version}");
+            assert_eq!(e.is_wrong_password(), expected, "{e} v{version}");
             assert_eq!(
                 e.to_string().contains("wrong password"),
                 expected,
-                "{msg} v{version}: {e}"
+                "v{version}: {e}"
             );
         }
     }
@@ -249,9 +229,7 @@ mod tests {
                 version: Some(3),
                 bytes: 100,
             }),
-            source: AescryptError::Header(
-                "input changed between verification and decryption".into(),
-            ),
+            source: AescryptError::InputChanged,
         };
         let shown = e.to_string();
         assert!(

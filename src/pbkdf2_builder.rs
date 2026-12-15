@@ -19,7 +19,7 @@ use crate::error::AescryptError;
 /// # Errors
 ///
 /// All [`Pbkdf2Builder::derive_secure*`](Self::derive_secure) methods can
-/// return [`AescryptError::Crypto`] if the underlying PBKDF2 implementation
+/// return [`AescryptError::KdfFailed`] if the underlying PBKDF2 implementation
 /// rejects its parameters.
 ///
 /// # Security
@@ -153,7 +153,7 @@ impl Pbkdf2Builder {
     ///
     /// # Errors
     ///
-    /// - [`AescryptError::Crypto`] — PBKDF2 rejected its parameters
+    /// - [`AescryptError::KdfFailed`] — PBKDF2 rejected its parameters
     ///   (forwarded from [`crate::derive_pbkdf2_key`]).
     ///
     /// # Panics
@@ -182,7 +182,7 @@ impl Pbkdf2Builder {
     ///
     /// # Errors
     ///
-    /// - [`AescryptError::Crypto`] — see
+    /// - [`AescryptError::KdfFailed`] — see
     ///   [`derive_secure`](Self::derive_secure).
     #[inline(always)]
     pub fn derive_secure_new(self, password: &str) -> Result<Aes256Key32, AescryptError> {

@@ -37,14 +37,22 @@ use std::io::{Read, Seek, SeekFrom, Write};
 ///
 /// - [`AescryptError::Io`] — `input.read` or `output.write_all` returned an
 ///   I/O error.
-/// - [`AescryptError::Header`] — invalid magic, non-zero v1–v3 reserved byte,
-///   too many extensions, malformed iteration count, session-HMAC mismatch
-///   (`"session data corrupted or tampered"`), payload-HMAC mismatch
-///   (`"HMAC verification failed"`), or invalid v3 PKCS#7 padding.
+/// - [`AescryptError::NotAescrypt`] — the input does not start with `AES`.
 /// - [`AescryptError::UnsupportedVersion`] — version byte is `> 3`.
-/// - [`AescryptError::Crypto`] — KDF failure (PBKDF2 or ACKDF). The ACKDF
-///   non-UTF-8 password variant is structurally unreachable now that
-///   `password` is a `&str`.
+/// - [`AescryptError::MalformedHeader`] — non-zero v1–v3 reserved byte, or
+///   too many extensions.
+/// - [`AescryptError::IterationsOutOfRange`] — the v3 iteration count is
+///   outside the accepted range.
+/// - [`AescryptError::SessionAuthFailed`] — v1–v3 session-HMAC mismatch:
+///   almost always a wrong password. Nothing has been written yet.
+/// - [`AescryptError::PayloadAuthFailed`] — payload-HMAC mismatch: damaged
+///   or tampered data (for v0, possibly a wrong password).
+/// - [`AescryptError::MalformedTrailer`] — the input ends with the wrong
+///   number of trailer bytes, or a v3 file has no final block.
+/// - [`AescryptError::InvalidPadding`] — invalid v3 PKCS#7 padding, reported
+///   only after the HMAC verified.
+/// - [`AescryptError::KdfFailed`] — PBKDF2 rejected its parameters (not
+///   reachable in practice).
 ///
 /// # Panics
 ///
@@ -215,10 +223,8 @@ where
 /// The same as [`decrypt`], plus:
 ///
 /// - [`AescryptError::Io`] — `input.seek` or `input.stream_position` failed.
-/// - [`AescryptError::Header`] with
-///   `"input changed between verification and decryption"` — pass 2 read
-///   different ciphertext, a different tag or a different length byte from
-///   what pass 1 verified.
+/// - [`AescryptError::InputChanged`] — pass 2 read different ciphertext, a
+///   different tag or a different length byte from what pass 1 verified.
 ///
 /// # Panics
 ///

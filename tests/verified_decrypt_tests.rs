@@ -107,13 +107,6 @@ fn one_pass_count(file: &[u8], password: &str) -> (Result<(), AescryptError>, us
     (result, sink.written)
 }
 
-fn header_message(result: Result<(), AescryptError>) -> String {
-    match result {
-        Err(AescryptError::Header(m)) => m,
-        other => panic!("expected a Header error, got {other:?}"),
-    }
-}
-
 /// Builds a v3 file whose payload is `blocks` CBC-encrypted as given, with
 /// no padding applied, and a valid payload HMAC. Lets a test produce a file
 /// that authenticates but carries invalid PKCS#7 padding.
@@ -300,9 +293,8 @@ fn tampered_ciphertext_writes_nothing() {
         file[last_ciphertext_byte] ^= 0x01;
 
         let (result, written) = verified_count(&file, TEST_PASSWORD);
-        assert_eq!(
-            header_message(result),
-            "HMAC verification failed",
+        assert!(
+            matches!(result, Err(AescryptError::PayloadAuthFailed)),
             "v{version}"
         );
         assert_eq!(
@@ -328,9 +320,8 @@ fn tampered_tag_writes_nothing() {
         file[last] ^= 0x80;
 
         let (result, written) = verified_count(&file, TEST_PASSWORD);
-        assert_eq!(
-            header_message(result),
-            "HMAC verification failed",
+        assert!(
+            matches!(result, Err(AescryptError::PayloadAuthFailed)),
             "v{version}"
         );
         assert_eq!(written, 0, "v{version}");
@@ -357,7 +348,7 @@ fn v0_wrong_password_writes_nothing() {
     let file = largest_vector(0);
 
     let (result, written) = verified_count(&file, "wrong");
-    assert_eq!(header_message(result), "HMAC verification failed");
+    assert!(matches!(result, Err(AescryptError::PayloadAuthFailed)));
     assert_eq!(written, 0);
 
     let (one_pass, one_pass_written) = one_pass_count(&file, "wrong");
@@ -371,7 +362,7 @@ fn v1_to_v3_wrong_password_writes_nothing() {
     for version in 1..=3u8 {
         let (result, written) = verified_count(&largest_vector(version), "wrong");
         assert!(
-            header_message(result).contains("session data"),
+            matches!(result, Err(AescryptError::SessionAuthFailed)),
             "v{version}"
         );
         assert_eq!(written, 0, "v{version}");
@@ -407,14 +398,14 @@ fn v3_valid_hmac_bad_padding_writes_nothing() {
         let file = v3_file_with_raw_blocks(&[[0xAA; 16], [0xBB; 16], bad_last]);
 
         let (result, written) = verified_count(&file, TEST_PASSWORD);
-        assert_eq!(header_message(result), "v3: invalid PKCS#7 padding");
+        assert!(matches!(result, Err(AescryptError::InvalidPadding)));
         assert_eq!(
             written, 0,
             "padding was checked only after plaintext was written"
         );
 
         let (one_pass, one_pass_written) = one_pass_count(&file, TEST_PASSWORD);
-        assert_eq!(header_message(one_pass), "v3: invalid PKCS#7 padding");
+        assert!(matches!(one_pass, Err(AescryptError::InvalidPadding)));
         assert_eq!(one_pass_written, 32);
     }
 }
@@ -424,7 +415,7 @@ fn v3_valid_hmac_bad_padding_writes_nothing() {
 fn v3_single_block_bad_padding_writes_nothing() {
     let file = v3_file_with_raw_blocks(&[[0x00; 16]]);
     let (result, written) = verified_count(&file, TEST_PASSWORD);
-    assert_eq!(header_message(result), "v3: invalid PKCS#7 padding");
+    assert!(matches!(result, Err(AescryptError::InvalidPadding)));
     assert_eq!(written, 0);
 
     let mut ok = [0x55; 16];
@@ -444,7 +435,12 @@ fn v3_single_block_bad_padding_writes_nothing() {
 fn v3_empty_payload_is_rejected() {
     let file = v3_file_with_raw_blocks(&[]);
     let (result, written) = verified_count(&file, TEST_PASSWORD);
-    assert_eq!(header_message(result), "v3: missing final plaintext block");
+    assert!(matches!(
+        result,
+        Err(AescryptError::MalformedTrailer(
+            "v3: missing final plaintext block"
+        ))
+    ));
     assert_eq!(written, 0);
 }
 
@@ -458,9 +454,8 @@ fn input_changed_between_passes_ciphertext() {
         let file = largest_vector(version);
         let at = file.len() - trailer_len(version) - 1;
         let (result, _) = changed_between_passes(file, at, 0x01);
-        assert_eq!(
-            header_message(result),
-            "input changed between verification and decryption",
+        assert!(
+            matches!(result, Err(AescryptError::InputChanged)),
             "v{version}"
         );
     }
@@ -474,9 +469,8 @@ fn input_changed_between_passes_modulo_byte() {
         let file = largest_vector(version);
         let modulo_at = file.len() - 33;
         let (result, _) = changed_between_passes(file, modulo_at, 0x01);
-        assert_eq!(
-            header_message(result),
-            "input changed between verification and decryption",
+        assert!(
+            matches!(result, Err(AescryptError::InputChanged)),
             "v{version}"
         );
     }
@@ -488,9 +482,8 @@ fn input_changed_between_passes_tag() {
         let file = largest_vector(version);
         let at = file.len() - 1;
         let (result, _) = changed_between_passes(file, at, 0x01);
-        assert_eq!(
-            header_message(result),
-            "input changed between verification and decryption",
+        assert!(
+            matches!(result, Err(AescryptError::InputChanged)),
             "v{version}"
         );
     }
@@ -626,9 +619,8 @@ fn multi_span_tamper_writes_nothing() {
             file[offset] ^= 0x01;
 
             let (result, written) = verified_count(&file, TEST_PASSWORD);
-            assert_eq!(
-                header_message(result),
-                "HMAC verification failed",
+            assert!(
+                matches!(result, Err(AescryptError::PayloadAuthFailed)),
                 "v{version}, byte {offset}"
             );
             assert_eq!(written, 0, "v{version}, byte {offset}: plaintext released");

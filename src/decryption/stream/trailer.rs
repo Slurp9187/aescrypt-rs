@@ -66,14 +66,13 @@ pub(crate) fn write_final_pkcs7<W: Write>(
 ///
 /// # Errors
 ///
-/// [`AescryptError::Header`] when there is no final block
-/// (`"v3: missing final plaintext block"`) or its padding is invalid
-/// (`"v3: invalid PKCS#7 padding"`).
+/// [`AescryptError::MalformedTrailer`] when there is no final block, or
+/// [`AescryptError::InvalidPadding`] when its padding is invalid.
 #[inline(always)]
 pub(crate) fn validate_final_pkcs7(ctx: &DecryptionContext) -> Result<usize, AescryptError> {
     if !ctx.need_write_plaintext {
-        return Err(AescryptError::Header(
-            "v3: missing final plaintext block".into(),
+        return Err(AescryptError::MalformedTrailer(
+            "v3: missing final plaintext block",
         ));
     }
 
@@ -81,7 +80,7 @@ pub(crate) fn validate_final_pkcs7(ctx: &DecryptionContext) -> Result<usize, Aes
 
     // Validate padding value range (non-secret, can be early return)
     if padding == 0 || padding > 16 {
-        return Err(AescryptError::Header("v3: invalid PKCS#7 padding".into()));
+        return Err(AescryptError::InvalidPadding);
     }
 
     // Constant-time validation: build expected block = data bytes || padding bytes,
@@ -98,7 +97,7 @@ pub(crate) fn validate_final_pkcs7(ctx: &DecryptionContext) -> Result<usize, Aes
     });
     let padding_valid = ctx.plaintext_block.ct_eq(&expected_fixed);
     if !padding_valid {
-        return Err(AescryptError::Header("v3: invalid PKCS#7 padding".into()));
+        return Err(AescryptError::InvalidPadding);
     }
 
     Ok(padding_start)
@@ -110,17 +109,13 @@ mod tests {
     use crate::aliases::Iv16;
 
     /// Runs `write_final_pkcs7` on a context whose final decrypted block is
-    /// `block`, returning what it wrote or the error message.
-    fn final_block(block: [u8; 16]) -> Result<Vec<u8>, String> {
+    /// `block`, returning what it wrote or the error.
+    fn final_block(block: [u8; 16]) -> Result<Vec<u8>, AescryptError> {
         let mut ctx = DecryptionContext::new_with_iv(&Iv16::new([0u8; 16]));
         ctx.plaintext_block = Block16::new(block);
         ctx.need_write_plaintext = true;
         let mut out = Vec::new();
-        match write_final_pkcs7(&ctx, &mut out) {
-            Ok(()) => Ok(out),
-            Err(AescryptError::Header(msg)) => Err(msg),
-            Err(e) => Err(format!("unexpected error: {e}")),
-        }
+        write_final_pkcs7(&ctx, &mut out).map(|()| out)
     }
 
     /// Valid padding strips exactly the padding bytes, for every length.
@@ -144,9 +139,8 @@ mod tests {
         for last in [0u8, 17, 0xFF] {
             let mut block = [last; 16];
             block[15] = last;
-            assert_eq!(
-                final_block(block).unwrap_err(),
-                "v3: invalid PKCS#7 padding",
+            assert!(
+                matches!(final_block(block), Err(AescryptError::InvalidPadding)),
                 "last byte {last}"
             );
         }
@@ -160,18 +154,18 @@ mod tests {
         // Claims 4 padding bytes, but one of them is wrong.
         let mut block = [0x11; 16];
         block[12..].copy_from_slice(&[4, 4, 3, 4]);
-        assert_eq!(
-            final_block(block).unwrap_err(),
-            "v3: invalid PKCS#7 padding"
-        );
+        assert!(matches!(
+            final_block(block),
+            Err(AescryptError::InvalidPadding)
+        ));
 
         // Claims a full block of padding, but the first byte differs.
         let mut block = [16u8; 16];
         block[0] = 15;
-        assert_eq!(
-            final_block(block).unwrap_err(),
-            "v3: invalid PKCS#7 padding"
-        );
+        assert!(matches!(
+            final_block(block),
+            Err(AescryptError::InvalidPadding)
+        ));
     }
 
     /// No final block at all is its own error.
@@ -180,7 +174,7 @@ mod tests {
         let ctx = DecryptionContext::new_with_iv(&Iv16::new([0u8; 16]));
         let err = write_final_pkcs7(&ctx, &mut Vec::new()).unwrap_err();
         assert!(
-            matches!(err, AescryptError::Header(m) if m == "v3: missing final plaintext block")
+            matches!(err, AescryptError::MalformedTrailer(m) if m == "v3: missing final plaintext block")
         );
     }
 }

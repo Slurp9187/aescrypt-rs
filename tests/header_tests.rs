@@ -4,6 +4,7 @@
 // Test crate: helpers and fixtures are explained by the tests that use them.
 #![allow(clippy::missing_docs_in_private_items)]
 
+use aescrypt_rs::AescryptError;
 use aescrypt_rs::decrypt;
 use aescrypt_rs::decryption::consume_all_extensions;
 use aescrypt_rs::read_version;
@@ -83,27 +84,24 @@ fn short_file_only_aes_is_v0() {
 fn invalid_magic_rejected() {
     let data = b"XYZ";
     let err = read_version(Cursor::new(data)).unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "Header error: Not an AES Crypt file: invalid magic"
-    );
+    assert!(matches!(err, AescryptError::NotAescrypt), "{err:?}");
 }
 
 #[test]
 fn unsupported_version_rejected() {
     let data = b"AES\x05\x00";
     let err = read_version(Cursor::new(data)).unwrap_err();
-    assert_eq!(err.to_string(), "Header error: Unsupported version: 5");
+    assert!(
+        matches!(err, AescryptError::UnsupportedVersion(5)),
+        "{err:?}"
+    );
 }
 
 #[test]
 fn invalid_reserved_byte_rejected() {
     let data = b"AES\x02\x01";
     let err = read_version(Cursor::new(data)).unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "Header error: Invalid header: reserved byte != 0x00"
-    );
+    assert!(matches!(err, AescryptError::MalformedHeader(_)), "{err:?}");
 }
 
 #[test]
@@ -118,10 +116,7 @@ fn v0_4byte_header_nonzero_byte_rejected() {
     // v0 legacy 4-byte header with non-zero byte should error
     let data = b"AES\x01";
     let err = read_version(Cursor::new(data)).unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "Header error: Invalid v0 header: version byte not zero"
-    );
+    assert!(matches!(err, AescryptError::MalformedHeader(_)), "{err:?}");
 }
 
 #[test]
@@ -159,9 +154,9 @@ fn unsupported_version_boundary_values() {
     for version in unsupported_versions {
         let data = [b'A', b'E', b'S', version, 0x00];
         let err = read_version(Cursor::new(&data)).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            format!("Header error: Unsupported version: {}", version)
+        assert!(
+            matches!(err, AescryptError::UnsupportedVersion(v) if v == version),
+            "{err:?}"
         );
     }
 }
@@ -204,9 +199,8 @@ fn decrypt_rejects_nonzero_reserved_byte() {
     let mut output = Vec::new();
     let err = decrypt(std::io::Cursor::new(&bad_header), &mut output, password).unwrap_err();
     assert!(
-        err.to_string()
-            .contains("reserved byte must be 0x00 for v1"),
-        "unexpected error: {err}"
+        matches!(err, AescryptError::MalformedHeader(_)),
+        "unexpected error: {err:?}"
     );
 }
 
@@ -224,8 +218,8 @@ fn too_many_extensions_rejected() {
     let mut cursor = std::io::Cursor::new(&stream);
     let err = consume_all_extensions(&mut cursor, 2).unwrap_err();
     assert!(
-        err.to_string().contains("too many extensions"),
-        "unexpected error: {err}"
+        matches!(err, AescryptError::MalformedHeader(_)),
+        "unexpected error: {err:?}"
     );
 }
 

@@ -13,12 +13,12 @@
 //! These parsers run **before** the session HMAC is verified, so any allocation
 //! or work they perform is attacker-influenceable. They are deliberately kept
 //! to fixed-size reads with hard-coded upper bounds (e.g. `MAX_EXTENSIONS`,
-//! [`PBKDF2_MAX_ITER`](crate::constants::PBKDF2_MAX_ITER)).
+//! [`PBKDF2_MAX_ITER`]).
 //!
 //! [`secure-gate`]: https://github.com/Slurp9187/secure-gate
 
 use crate::aliases::{ExtensionChunk256, SpanBuffer};
-use crate::constants::PBKDF2_MAX_ITER;
+use crate::constants::{PBKDF2_MAX_ITER, PBKDF2_MIN_ITER};
 use crate::error::AescryptError;
 use secure_gate::{RevealSecret, RevealSecretMut};
 use std::io::Read;
@@ -75,8 +75,9 @@ where
 /// # Errors
 ///
 /// - [`AescryptError::Io`] — premature EOF or other reader error.
-/// - [`AescryptError::Header`] — magic bytes are not `b"AES"`, or the v1–v3
-///   reserved byte is not `0x00`.
+/// - [`AescryptError::NotAescrypt`] — magic bytes are not `b"AES"`.
+/// - [`AescryptError::MalformedHeader`] — the v1–v3 reserved byte is not
+///   `0x00`.
 /// - [`AescryptError::UnsupportedVersion`] — version byte is `> 3`.
 ///
 /// # Security
@@ -92,9 +93,7 @@ where
     let header = read_exact_span::<_, 4>(reader)?;
     let is_aes = header.with_secret(|h| &h[..3] == b"AES");
     if !is_aes {
-        return Err(AescryptError::Header(
-            "invalid magic header (expected 'AES')".into(),
-        ));
+        return Err(AescryptError::NotAescrypt);
     }
     let version = header.with_secret(|h| h[3]);
     if version > 3 {
@@ -102,8 +101,8 @@ where
     }
     let modulo_or_reserved = read_exact_span::<_, 1>(reader)?.with_secret(|b| b[0]);
     if version >= 1 && modulo_or_reserved != 0x00 {
-        return Err(AescryptError::Header(
-            "invalid header: reserved byte must be 0x00 for v1–v3".into(),
+        return Err(AescryptError::MalformedHeader(
+            "invalid header: reserved byte must be 0x00 for v1–v3",
         ));
     }
     Ok((version, modulo_or_reserved))
@@ -128,8 +127,8 @@ const MAX_EXTENSIONS: usize = 256;
 ///
 /// - [`AescryptError::Io`] — reader error or premature EOF inside an
 ///   extension.
-/// - [`AescryptError::Header`] — more than 256 extension blocks encountered
-///   (`"too many extensions (limit: 256)"`).
+/// - [`AescryptError::MalformedHeader`] — more than 256 extension blocks
+///   encountered.
 ///
 /// # Security
 ///
@@ -147,8 +146,8 @@ where
     let mut count = 0usize;
     loop {
         if count >= MAX_EXTENSIONS {
-            return Err(AescryptError::Header(
-                "too many extensions (limit: 256)".into(),
+            return Err(AescryptError::MalformedHeader(
+                "too many extensions (limit: 256)",
             ));
         }
 
@@ -180,15 +179,14 @@ where
 /// they use the fixed [`ACKDF_ITERATIONS`](crate::kdf::ackdf::ACKDF_ITERATIONS)
 /// instead). For v3, the value is validated against an internal upper bound of
 /// 5 000 000 iterations (matching
-/// [`PBKDF2_MAX_ITER`](crate::constants::PBKDF2_MAX_ITER)) and rejected if
+/// [`PBKDF2_MAX_ITER`]) and rejected if
 /// zero.
 ///
 /// # Errors
 ///
 /// - [`AescryptError::Io`] — reader error or premature EOF.
-/// - [`AescryptError::Header`] — iteration count is `0`
-///   (`"KDF iterations cannot be zero"`) or exceeds 5 000 000
-///   (`"KDF iterations unreasonably high (>5M)"`).
+/// - [`AescryptError::IterationsOutOfRange`] — iteration count is `0` or
+///   exceeds [`PBKDF2_MAX_ITER`] (5 000 000).
 ///
 /// # Security
 ///
@@ -206,15 +204,8 @@ where
     let iter_bytes = read_exact_span::<_, 4>(reader)?;
     let iterations = iter_bytes.with_secret(|ib| u32::from_be_bytes(*ib));
 
-    if iterations == 0 {
-        return Err(AescryptError::Header(
-            "KDF iterations cannot be zero".into(),
-        ));
-    }
-    if iterations > PBKDF2_MAX_ITER {
-        return Err(AescryptError::Header(
-            "KDF iterations unreasonably high (>5M)".into(),
-        ));
+    if !(PBKDF2_MIN_ITER..=PBKDF2_MAX_ITER).contains(&iterations) {
+        return Err(AescryptError::IterationsOutOfRange { found: iterations });
     }
 
     Ok(iterations)

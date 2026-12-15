@@ -31,10 +31,10 @@ use secure_gate::{RevealSecret, RevealSecretMut};
 ///
 /// # Errors
 ///
-/// - [`AescryptError::Header`] — `iterations` is outside
+/// - [`AescryptError::IterationsOutOfRange`] — `iterations` is outside
 ///   [`PBKDF2_MIN_ITER`] `..=`
 ///   [`PBKDF2_MAX_ITER`].
-/// - [`AescryptError::Crypto`] — the underlying PBKDF2 implementation rejected
+/// - [`AescryptError::KdfFailed`] — the underlying PBKDF2 implementation rejected
 ///   its parameters (forwarded from [`crate::derive_pbkdf2_key`]).
 ///
 /// # Security
@@ -61,7 +61,7 @@ pub fn derive_setup_key(
     out_key: &mut Aes256Key32,
 ) -> Result<(), AescryptError> {
     if !(PBKDF2_MIN_ITER..=PBKDF2_MAX_ITER).contains(&iterations) {
-        return Err(AescryptError::Header("invalid KDF iterations".into()));
+        return Err(AescryptError::IterationsOutOfRange { found: iterations });
     }
     derive_pbkdf2_key(password, public_iv, iterations, out_key)
 }

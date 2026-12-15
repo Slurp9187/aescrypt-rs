@@ -354,7 +354,7 @@ Passwords come from a terminal prompt, `--password-command` or
 
 ```toml
 [dependencies]
-aescrypt-rs = "0.2"
+aescrypt-rs = "0.3"
 ```
 
 ## Changelog

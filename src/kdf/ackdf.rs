@@ -49,11 +49,10 @@ pub const ACKDF_ITERATIONS: u32 = 8192;
 ///
 /// # Errors
 ///
-/// - [`AescryptError::Crypto`] — forwarded from
-///   [`crate::utilities::utf8_to_utf16le`] when the password bytes are not
-///   valid UTF-8. Because `password` is a `&str`, this is structurally
-///   unreachable; the `Result` is kept so the signature stays stable and so
-///   the error path remains shared with the public byte-slice helper.
+/// Never fails today: `password` is a `&str`, so its UTF-16-LE conversion
+/// cannot fail, and the SHA-256 rounds have no error path. The `Result` is
+/// kept so the signature matches [`crate::derive_pbkdf2_key`] and a future
+/// error path stays non-breaking.
 ///
 /// # Panics
 ///
@@ -97,7 +96,7 @@ pub fn derive_ackdf_key(
     // `password.as_bytes()` borrows in place — no copy of the password itself.
     // The UTF-16-LE expansion is a *derived* secret, so it is wrapped in a
     // zeroize-on-drop `Dynamic<Vec<u8>>` immediately.
-    let password_utf16le: Dynamic<Vec<u8>> = Dynamic::new(utf8_to_utf16le(password.as_bytes())?);
+    let password_utf16le: Dynamic<Vec<u8>> = Dynamic::new(utf8_to_utf16le(password));
 
     // Note: `Sha256` holds internal chaining state (8 × u32) and a 64-byte block buffer on
     // the stack, neither wrapped in a secure-gate type. `finalize_into_reset()` re-initializes
