@@ -4,8 +4,8 @@
 
 [package]
 name = "aescrypt-rs"
-# `aescrypt-cli` is versioned on its own and pins a published release of this
-# crate with `=`; a bump here does not bump it.
+# `aescrypt-cli` is versioned on its own and requires this crate with a caret
+# on its release line (`"0.3"`); a bump here does not bump it.
 version = "0.3.0"
 edition = "2024"
 rust-version = "1.87"
@@ -36,7 +36,7 @@ categories = ["cryptography"]
 # build. Seven recurring warnings is a worse trade than 2.2 KiB. If the benches
 # ever grow fixtures, revisit — that is the case where excluding wins.
 #
-# `fuzz/` (135 MB), `docs/` and `scripts/` stay out.
+# `fuzz/` (135 MB) and `docs/` stay out.
 include = [
     "src/**/*.rs",
     "tests/**/*.rs",

@@ -1,13 +1,16 @@
-# file	plaintext_len	iterations	password
+# file	plaintext_len	iterations	sha256	password
 # Read by regenerate.ps1 and tests/official_cli_tests.rs. Tab-separated, UTF-8.
+# sha256 is of the .aes file as committed; the tests check it, so a fixture
+# replaced by a file from anywhere else (this crate included) fails. A new row
+# carries "-" until regenerate.ps1 prints the hash of the file it made.
 # The plaintext of every file is common::pattern(plaintext_len).
 # iterations = default means the CLI's own default (no -i flag).
-v3_len0.aes	0	1000	official fixture
-v3_len1.aes	1	1000	official fixture
-v3_len15.aes	15	1000	official fixture
-v3_len16.aes	16	1000	official fixture
-v3_len17.aes	17	1000	official fixture
-v3_len196609.aes	196609	1000	official fixture
-v3_utf8_len0.aes	0	1000	pässwörd-日本-🔑
-v3_utf8_len17.aes	17	1000	pässwörd-日本-🔑
-v3_default_iterations_len16.aes	16	default	official fixture
+v3_len0.aes	0	1000	114c640dc5c422426531fd4539c247987dd4f0997cf9453f221e007704463dc9	official fixture
+v3_len1.aes	1	1000	a1148f4fa645bb7f6b935829dddeeb96e1bd9b12c3e2e9ceda27f6ac35d5c8f7	official fixture
+v3_len15.aes	15	1000	adae87806f96ce68fb0f87a5c1ad047abaa0e965fc314c2b09a9088c6547e94f	official fixture
+v3_len16.aes	16	1000	e7f2e90f59ddd497ac87232e6ac1c3dd3e080f13a183acffdf51d4a33fe74741	official fixture
+v3_len17.aes	17	1000	572a9763f1e98d239fce370d8eb2ec37c4295a9de4636e8a54562bee74564ff0	official fixture
+v3_len196609.aes	196609	1000	290c9a4d6b44204aa198e972fa3b5cc71e6047c321957b3cbb98f2157bcdeba3	official fixture
+v3_utf8_len0.aes	0	1000	0fffc3561a703884e2b81d4791208a7b96651bbb56f465b4796d5cd4959b2a57	pässwörd-日本-🔑
+v3_utf8_len17.aes	17	1000	9f1d5d5ba05882ec2a60eccb559738b14fed00d4c5cc2d6bfdd3202ba5d88d1d	pässwörd-日本-🔑
+v3_default_iterations_len16.aes	16	default	c4b3827c271b99d0b6d178d3e59595a06f787fe643c07a4bd096e1f55b45f6fc	official fixture

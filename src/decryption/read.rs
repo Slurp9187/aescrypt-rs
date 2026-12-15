@@ -145,17 +145,20 @@ where
 
     let mut count = 0usize;
     loop {
-        if count >= MAX_EXTENSIONS {
-            return Err(AescryptError::MalformedHeader(
-                "too many extensions (limit: 256)",
-            ));
-        }
-
         let len_bytes = read_exact_span::<_, 2>(reader)?;
         let len = len_bytes.with_secret(|lb| u16::from_be_bytes(*lb));
 
         if len == 0 {
             break; // end of extensions
+        }
+
+        // Counted only once a non-zero length shows that another extension
+        // follows, so exactly 256 extensions plus the terminator are accepted.
+        count += 1;
+        if count > MAX_EXTENSIONS {
+            return Err(AescryptError::MalformedHeader(
+                "too many extensions (limit: 256)",
+            ));
         }
 
         let mut chunk = ExtensionChunk256::new([0u8; 256]);
@@ -168,7 +171,6 @@ where
                 .map_err(AescryptError::Io)?;
             remaining -= to_read;
         }
-        count += 1;
     }
     Ok(())
 }

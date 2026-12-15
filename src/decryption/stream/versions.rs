@@ -27,10 +27,6 @@ use std::io::{Read, Write};
 /// passed, as it has when the caller came through [`crate::decrypt()`]; a
 /// direct caller of [`decrypt_ciphertext_stream`] that skipped
 /// `extract_session_data` gets no such guarantee.
-///
-/// # Panics
-///
-/// Never in practice: an HMAC-SHA256 tag is always 32 bytes.
 fn verify_payload_hmac(hmac: HmacSha256, expected: &Trailer32) -> Result<(), AescryptError> {
     if !finalize_tag(hmac).ct_eq(expected) {
         return Err(AescryptError::PayloadAuthFailed);
@@ -38,14 +34,11 @@ fn verify_payload_hmac(hmac: HmacSha256, expected: &Trailer32) -> Result<(), Aes
     Ok(())
 }
 
-/// Finishes the payload HMAC into a [`Trailer32`].
-///
-/// # Panics
-///
-/// Never in practice: an HMAC-SHA256 tag is always 32 bytes.
+/// Finishes the payload HMAC into a [`Trailer32`]. The tag's 32-byte length
+/// is in its type, so there is no length check to fail.
 fn finalize_tag(hmac: HmacSha256) -> Trailer32 {
-    let computed = hmac.finalize().into_bytes();
-    Trailer32::try_from(computed.as_ref()).expect("computed hmac is 32 bytes")
+    let computed: [u8; 32] = hmac.finalize().into_bytes().into();
+    Trailer32::new(computed)
 }
 
 /// The payload HMAC keyed with `encryption_key`, the same construction
@@ -58,7 +51,9 @@ fn finalize_tag(hmac: HmacSha256) -> Trailer32 {
 ///
 /// # Panics
 ///
-/// Never: the key is always 32 bytes, a valid HMAC key length.
+/// Never: HMAC accepts a key of any length (longer keys are hashed, shorter
+/// ones padded), so `new_from_slice` cannot fail for it, and this key is
+/// always 32 bytes besides.
 fn payload_hmac(encryption_key: &Aes256Key32) -> HmacSha256 {
     encryption_key.with_secret(|key| {
         <HmacSha256 as KeyInit>::new_from_slice(key)
@@ -284,8 +279,7 @@ pub enum StreamConfig {
 ///
 /// # Panics
 ///
-/// Never panics on valid input. The internal `expect("computed hmac is 32 bytes")`
-/// is a structural invariant of HMAC-SHA256.
+/// Never panics on valid or malformed input.
 ///
 /// # Security
 ///

@@ -853,22 +853,35 @@ fn verify_tampered_and_truncated() {
 }
 
 /// No padding oracle: a v3 file whose padding is bad *and* whose tag does not
-/// verify reports the HMAC failure. The padding is never looked at before the
-/// HMAC has verified, so `InvalidPadding` says nothing about unauthenticated
-/// data.
+/// verify reports the HMAC failure, from all three entry points. The padding is
+/// never looked at before the HMAC has verified, so `InvalidPadding` says
+/// nothing about unauthenticated data. An implementation that decrypted and
+/// checked padding first would return `InvalidPadding` here and fail.
 #[test]
 fn bad_hmac_wins_over_bad_padding() {
     let bad_last = [0x11; 16]; // last byte 0x11 > 16: invalid padding
     let file = v3_file_with_raw_blocks(&[[0xAA; 16], bad_last]);
-    let err = same_error_everywhere(&file, TEST_PASSWORD);
-    assert!(matches!(err, AescryptError::InvalidPadding), "{err:?}");
+    let tag_at = file.len() - 32;
 
-    // Same ciphertext, so the same bad padding, but a tag that fails.
-    let mut bad_tag = file.clone();
-    let last = bad_tag.len() - 1;
-    bad_tag[last] ^= 0x01;
-    let err = same_error_everywhere(&bad_tag, TEST_PASSWORD);
-    assert!(matches!(err, AescryptError::PayloadAuthFailed), "{err:?}");
+    // Precondition, not the property under test: with its valid tag this
+    // ciphertext really does fail on padding, so a padding-first check would
+    // have something to leak below. Without it the test could pass vacuously.
+    let err = same_error_everywhere(&file, TEST_PASSWORD);
+    assert!(
+        matches!(err, AescryptError::InvalidPadding),
+        "precondition: {err:?}"
+    );
+
+    // The property: same ciphertext, so the same bad padding, but a tag that
+    // fails, whether one bit or all of it is wrong.
+    let mut one_bit = file.clone();
+    one_bit[tag_at + 31] ^= 0x01;
+    let mut zeroed = file.clone();
+    zeroed[tag_at..].fill(0);
+    for bad_tag in [one_bit, zeroed] {
+        let err = same_error_everywhere(&bad_tag, TEST_PASSWORD);
+        assert!(matches!(err, AescryptError::PayloadAuthFailed), "{err:?}");
+    }
 }
 
 /// Header failures surface before any key derivation, from all three.

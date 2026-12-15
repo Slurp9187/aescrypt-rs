@@ -6,7 +6,9 @@ Crypt command-line tool.
 .DESCRIPTION
 For each manifest row whose .aes file does not exist yet, writes the row's
 plaintext (common::pattern(len) in tests/common.rs) to a temporary file and
-encrypts it with the official CLI. Existing files are never touched: once
+encrypts it with the official CLI, then prints the new file's SHA-256 for the
+row's sha256 column. Existing files are never touched, only checked against
+their recorded hash: once
 committed, a fixture is frozen, because each encryption draws fresh random IVs
 and a session key, so a remade file would differ byte for byte. To remake one
 on purpose, delete it first.
@@ -48,9 +50,11 @@ function New-Pattern([int]$len) {
 try {
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $here 'manifest.tsv'), [Text.Encoding]::UTF8)) {
         if ($line -eq '' -or $line.StartsWith('#')) { continue }
-        $file, $len, $iterations, $password = $line.Split("`t", 4)
+        $file, $len, $iterations, $sha256, $password = $line.Split("`t", 5)
         $out = Join-Path $here $file
         if (Test-Path -LiteralPath $out) {
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $out).Hash.ToLowerInvariant()
+            if ($actual -ne $sha256) { Write-Warning "$file has SHA-256 $actual, manifest.tsv says $sha256" }
             Write-Host "keep  $file"
             continue
         }
@@ -61,7 +65,8 @@ try {
         $cliArgs += @('-o', $out, $plain)
         & $AesCrypt @cliArgs
         if ($LASTEXITCODE -ne 0) { throw "$AesCrypt failed on $file (exit $LASTEXITCODE)" }
-        Write-Host "made  $file"
+        $made = (Get-FileHash -Algorithm SHA256 -LiteralPath $out).Hash.ToLowerInvariant()
+        Write-Host "made  $file  sha256 $made  (put it in manifest.tsv in place of '-')"
     }
 }
 finally {
