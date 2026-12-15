@@ -525,12 +525,32 @@ fn hard_kill_leaves_no_temp_file() {
             std::thread::sleep(Duration::from_millis(20));
         }
     } else {
-        // An O_TMPFILE stage has no name, so there is nothing to wait for.
-        std::thread::sleep(Duration::from_millis(1500));
+        // An O_TMPFILE stage has no name in the directory, but the child's
+        // open descriptor for it links to `<out_dir>/#<inode> (deleted)`.
+        // Waiting for that, not for a fixed time, means the kill lands while
+        // the stage is open however fast the machine decrypts. A filesystem
+        // without O_TMPFILE gets a named stage, which `in_out_dir` sees.
+        let fd_dir = std::path::PathBuf::from(format!("/proc/{}/fd", child.id()));
+        // The links hold the resolved path.
+        let real_out_dir = fs::canonicalize(out_dir.path()).unwrap();
+        let stage_open = || {
+            fs::read_dir(&fd_dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|fd| {
+                    fs::read_link(fd.path()).is_ok_and(|target| target.starts_with(&real_out_dir))
+                })
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while in_out_dir() == 0 && !stage_open() {
+            assert!(Instant::now() < deadline, "temp file never opened");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
     assert!(
         child.try_wait().unwrap().is_none(),
-        "finished before the kill; the test needs a bigger file"
+        "finished before the kill, although its stage was still open"
     );
     child.kill().unwrap();
     child.wait().unwrap();
