@@ -1,6 +1,7 @@
 //! `tests/verified_decrypt_tests.rs`
 //! `decrypt_verified`: byte-identical to `decrypt` on success, and nothing
-//! written to the output when verification fails (#58).
+//! written to the output when verification fails (#58). `verify`: the same
+//! check and outcome, writing nothing at all.
 //!
 //! Each guard of the two-pass design has a test here that fails without it:
 //!
@@ -12,6 +13,7 @@
 //! | G4 seek to the recorded payload start | `input_at_an_offset_decrypts_the_same` |
 //! | G6 reader errors surface in pass 1 | `reader_cancel_in_pass_one_writes_nothing` |
 //! | Span loop (#68): no plaintext before the tag, across spans | `multi_span_tamper_writes_nothing`, `multi_span_truncation_writes_nothing` |
+//! | `verify` matches `decrypt_verified`, same error variants | `verify_*`, `bad_hmac_wins_over_bad_padding` |
 
 // Test crate: helpers and fixtures are explained by the tests that use them.
 #![allow(clippy::missing_docs_in_private_items)]
@@ -23,7 +25,7 @@ use aescrypt_rs::encryption::{
     derive_setup_key, encrypt_session_block, write_header, write_hmac, write_iterations,
     write_public_iv,
 };
-use aescrypt_rs::{AescryptError, decrypt, decrypt_verified, encrypt};
+use aescrypt_rs::{AescryptError, decrypt, decrypt_verified, encrypt, verify};
 use hmac::{Hmac, Mac};
 use secure_gate::RevealSecret;
 use sha2::Sha256;
@@ -105,13 +107,6 @@ fn one_pass_count(file: &[u8], password: &str) -> (Result<(), AescryptError>, us
     let mut sink = CountingSink::default();
     let result = decrypt(Cursor::new(file), &mut sink, password);
     (result, sink.written)
-}
-
-fn header_message(result: Result<(), AescryptError>) -> String {
-    match result {
-        Err(AescryptError::Header(m)) => m,
-        other => panic!("expected a Header error, got {other:?}"),
-    }
 }
 
 /// Builds a v3 file whose payload is `blocks` CBC-encrypted as given, with
@@ -300,9 +295,8 @@ fn tampered_ciphertext_writes_nothing() {
         file[last_ciphertext_byte] ^= 0x01;
 
         let (result, written) = verified_count(&file, TEST_PASSWORD);
-        assert_eq!(
-            header_message(result),
-            "HMAC verification failed",
+        assert!(
+            matches!(result, Err(AescryptError::PayloadAuthFailed)),
             "v{version}"
         );
         assert_eq!(
@@ -328,9 +322,8 @@ fn tampered_tag_writes_nothing() {
         file[last] ^= 0x80;
 
         let (result, written) = verified_count(&file, TEST_PASSWORD);
-        assert_eq!(
-            header_message(result),
-            "HMAC verification failed",
+        assert!(
+            matches!(result, Err(AescryptError::PayloadAuthFailed)),
             "v{version}"
         );
         assert_eq!(written, 0, "v{version}");
@@ -357,7 +350,7 @@ fn v0_wrong_password_writes_nothing() {
     let file = largest_vector(0);
 
     let (result, written) = verified_count(&file, "wrong");
-    assert_eq!(header_message(result), "HMAC verification failed");
+    assert!(matches!(result, Err(AescryptError::PayloadAuthFailed)));
     assert_eq!(written, 0);
 
     let (one_pass, one_pass_written) = one_pass_count(&file, "wrong");
@@ -371,7 +364,7 @@ fn v1_to_v3_wrong_password_writes_nothing() {
     for version in 1..=3u8 {
         let (result, written) = verified_count(&largest_vector(version), "wrong");
         assert!(
-            header_message(result).contains("session data"),
+            matches!(result, Err(AescryptError::SessionAuthFailed)),
             "v{version}"
         );
         assert_eq!(written, 0, "v{version}");
@@ -407,14 +400,14 @@ fn v3_valid_hmac_bad_padding_writes_nothing() {
         let file = v3_file_with_raw_blocks(&[[0xAA; 16], [0xBB; 16], bad_last]);
 
         let (result, written) = verified_count(&file, TEST_PASSWORD);
-        assert_eq!(header_message(result), "v3: invalid PKCS#7 padding");
+        assert!(matches!(result, Err(AescryptError::InvalidPadding)));
         assert_eq!(
             written, 0,
             "padding was checked only after plaintext was written"
         );
 
         let (one_pass, one_pass_written) = one_pass_count(&file, TEST_PASSWORD);
-        assert_eq!(header_message(one_pass), "v3: invalid PKCS#7 padding");
+        assert!(matches!(one_pass, Err(AescryptError::InvalidPadding)));
         assert_eq!(one_pass_written, 32);
     }
 }
@@ -424,7 +417,7 @@ fn v3_valid_hmac_bad_padding_writes_nothing() {
 fn v3_single_block_bad_padding_writes_nothing() {
     let file = v3_file_with_raw_blocks(&[[0x00; 16]]);
     let (result, written) = verified_count(&file, TEST_PASSWORD);
-    assert_eq!(header_message(result), "v3: invalid PKCS#7 padding");
+    assert!(matches!(result, Err(AescryptError::InvalidPadding)));
     assert_eq!(written, 0);
 
     let mut ok = [0x55; 16];
@@ -444,7 +437,12 @@ fn v3_single_block_bad_padding_writes_nothing() {
 fn v3_empty_payload_is_rejected() {
     let file = v3_file_with_raw_blocks(&[]);
     let (result, written) = verified_count(&file, TEST_PASSWORD);
-    assert_eq!(header_message(result), "v3: missing final plaintext block");
+    assert!(matches!(
+        result,
+        Err(AescryptError::MalformedTrailer(
+            "v3: missing final plaintext block"
+        ))
+    ));
     assert_eq!(written, 0);
 }
 
@@ -458,9 +456,8 @@ fn input_changed_between_passes_ciphertext() {
         let file = largest_vector(version);
         let at = file.len() - trailer_len(version) - 1;
         let (result, _) = changed_between_passes(file, at, 0x01);
-        assert_eq!(
-            header_message(result),
-            "input changed between verification and decryption",
+        assert!(
+            matches!(result, Err(AescryptError::InputChanged)),
             "v{version}"
         );
     }
@@ -474,9 +471,8 @@ fn input_changed_between_passes_modulo_byte() {
         let file = largest_vector(version);
         let modulo_at = file.len() - 33;
         let (result, _) = changed_between_passes(file, modulo_at, 0x01);
-        assert_eq!(
-            header_message(result),
-            "input changed between verification and decryption",
+        assert!(
+            matches!(result, Err(AescryptError::InputChanged)),
             "v{version}"
         );
     }
@@ -488,9 +484,8 @@ fn input_changed_between_passes_tag() {
         let file = largest_vector(version);
         let at = file.len() - 1;
         let (result, _) = changed_between_passes(file, at, 0x01);
-        assert_eq!(
-            header_message(result),
-            "input changed between verification and decryption",
+        assert!(
+            matches!(result, Err(AescryptError::InputChanged)),
             "v{version}"
         );
     }
@@ -626,9 +621,8 @@ fn multi_span_tamper_writes_nothing() {
             file[offset] ^= 0x01;
 
             let (result, written) = verified_count(&file, TEST_PASSWORD);
-            assert_eq!(
-                header_message(result),
-                "HMAC verification failed",
+            assert!(
+                matches!(result, Err(AescryptError::PayloadAuthFailed)),
                 "v{version}, byte {offset}"
             );
             assert_eq!(written, 0, "v{version}, byte {offset}: plaintext released");
@@ -727,4 +721,189 @@ fn encrypt_writes_whole_spans() {
         "encrypt made {} writes",
         out.calls
     );
+}
+
+// ---------------------------------------------------------------------------
+// verify(): the check without the output
+// ---------------------------------------------------------------------------
+
+/// A reader that only implements `Read`, so these tests prove `verify` needs
+/// no `Seek`.
+struct ReadOnly<'a>(&'a [u8]);
+
+impl Read for ReadOnly<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+/// On every official vector, `verify` reports what `decrypt_verified` does.
+#[test]
+fn verify_agrees_with_decrypt_verified_on_every_vector() {
+    for (version, path) in vector_files() {
+        let file = std::fs::read(&path).unwrap();
+        let mut out = Vec::new();
+        let expected = decrypt_verified(Cursor::new(&file), &mut out, TEST_PASSWORD).unwrap();
+        let outcome = verify(ReadOnly(&file), TEST_PASSWORD)
+            .unwrap_or_else(|e| panic!("{}: verify failed: {e}", path.display()));
+        assert_eq!(outcome, expected, "{}", path.display());
+        assert_eq!(outcome.version, version);
+        assert_eq!(outcome.plaintext_len, out.len() as u64);
+    }
+}
+
+/// The computed length is right at every length across the block and padding
+/// boundaries, empty included.
+#[test]
+fn verify_length_every_length_to_three_blocks() {
+    for len in 0..=48usize {
+        let plaintext: Vec<u8> = (0..len).map(|i| i as u8).collect();
+        let mut file = Vec::new();
+        encrypt(
+            Cursor::new(&plaintext),
+            &mut file,
+            TEST_PASSWORD,
+            TEST_ITERATIONS,
+        )
+        .unwrap();
+        let outcome = verify(ReadOnly(&file), TEST_PASSWORD).unwrap();
+        assert_eq!(outcome.plaintext_len, len as u64, "len {len}");
+    }
+}
+
+/// v0–v2: the length follows the (unauthenticated) modulo byte, as decryption
+/// does, including 0 meaning a full final block.
+#[test]
+fn verify_length_follows_legacy_modulo_byte() {
+    for version in 1..=2u8 {
+        let file = largest_vector(version);
+        for modulo in [0u8, 1, 15, 0x10, 0xF3] {
+            let mut altered = file.clone();
+            let at = altered.len() - 33;
+            altered[at] = modulo;
+            let mut out = Vec::new();
+            let expected =
+                decrypt_verified(Cursor::new(&altered), &mut out, TEST_PASSWORD).unwrap();
+            let outcome = verify(ReadOnly(&altered), TEST_PASSWORD).unwrap();
+            assert_eq!(outcome, expected, "v{version} modulo {modulo:#x}");
+        }
+    }
+}
+
+/// Each failure gets the same variant from `verify`, `decrypt_verified` and
+/// `decrypt`.
+fn same_error_everywhere(file: &[u8], password: &str) -> AescryptError {
+    let from_verify = verify(ReadOnly(file), password).unwrap_err();
+    let (verified, written) = verified_count(file, password);
+    let from_verified = verified.unwrap_err();
+    let (one_pass, _) = one_pass_count(file, password);
+    let from_decrypt = one_pass.unwrap_err();
+    assert_eq!(
+        std::mem::discriminant(&from_verify),
+        std::mem::discriminant(&from_verified),
+        "verify {from_verify:?}, decrypt_verified {from_verified:?}"
+    );
+    assert_eq!(
+        std::mem::discriminant(&from_verify),
+        std::mem::discriminant(&from_decrypt),
+        "verify {from_verify:?}, decrypt {from_decrypt:?}"
+    );
+    if !matches!(from_verify, AescryptError::InputChanged) {
+        assert_eq!(written, 0, "decrypt_verified wrote before failing");
+    }
+    from_verify
+}
+
+#[test]
+fn verify_wrong_password() {
+    for version in 0..=3u8 {
+        let err = same_error_everywhere(&largest_vector(version), "wrong");
+        if version == 0 {
+            assert!(matches!(err, AescryptError::PayloadAuthFailed), "{err:?}");
+        } else {
+            assert!(
+                matches!(err, AescryptError::SessionAuthFailed),
+                "v{version}"
+            );
+        }
+    }
+}
+
+#[test]
+fn verify_tampered_and_truncated() {
+    for version in 0..=3u8 {
+        let file = largest_vector(version);
+
+        let mut tampered = file.clone();
+        let at = tampered.len() - trailer_len(version) - 1;
+        tampered[at] ^= 0x01;
+        let err = same_error_everywhere(&tampered, TEST_PASSWORD);
+        assert!(
+            matches!(err, AescryptError::PayloadAuthFailed),
+            "v{version}"
+        );
+
+        let truncated = &file[..file.len() - 1];
+        let err = same_error_everywhere(truncated, TEST_PASSWORD);
+        assert!(
+            matches!(err, AescryptError::MalformedTrailer(_)),
+            "v{version}: {err:?}"
+        );
+    }
+}
+
+/// No padding oracle: a v3 file whose padding is bad *and* whose tag does not
+/// verify reports the HMAC failure. The padding is never looked at before the
+/// HMAC has verified, so `InvalidPadding` says nothing about unauthenticated
+/// data.
+#[test]
+fn bad_hmac_wins_over_bad_padding() {
+    let bad_last = [0x11; 16]; // last byte 0x11 > 16: invalid padding
+    let file = v3_file_with_raw_blocks(&[[0xAA; 16], bad_last]);
+    let err = same_error_everywhere(&file, TEST_PASSWORD);
+    assert!(matches!(err, AescryptError::InvalidPadding), "{err:?}");
+
+    // Same ciphertext, so the same bad padding, but a tag that fails.
+    let mut bad_tag = file.clone();
+    let last = bad_tag.len() - 1;
+    bad_tag[last] ^= 0x01;
+    let err = same_error_everywhere(&bad_tag, TEST_PASSWORD);
+    assert!(matches!(err, AescryptError::PayloadAuthFailed), "{err:?}");
+}
+
+/// Header failures surface before any key derivation, from all three.
+#[test]
+fn verify_header_errors() {
+    let mut not_aes = largest_vector(3);
+    not_aes[0] = b'X';
+    assert!(matches!(
+        same_error_everywhere(&not_aes, TEST_PASSWORD),
+        AescryptError::NotAescrypt
+    ));
+
+    let mut v4 = largest_vector(3);
+    v4[3] = 4;
+    assert!(matches!(
+        same_error_everywhere(&v4, TEST_PASSWORD),
+        AescryptError::UnsupportedVersion(4)
+    ));
+
+    let mut reserved = largest_vector(3);
+    reserved[4] = 1;
+    assert!(matches!(
+        same_error_everywhere(&reserved, TEST_PASSWORD),
+        AescryptError::MalformedHeader(_)
+    ));
+
+    // "AES", v3, reserved 0, no extensions, then the iteration count.
+    for found in [0u32, aescrypt_rs::constants::PBKDF2_MAX_ITER + 1] {
+        let mut file = b"AES\x03\x00\x00\x00".to_vec();
+        file.extend_from_slice(&found.to_be_bytes());
+        file.extend_from_slice(&[0u8; 128]);
+        let err = same_error_everywhere(&file, TEST_PASSWORD);
+        assert!(
+            matches!(err, AescryptError::IterationsOutOfRange { found: f } if f == found),
+            "{err:?}"
+        );
+    }
 }

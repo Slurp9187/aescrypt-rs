@@ -5,7 +5,8 @@
 //! `aescrypt-rs` reads every published AES Crypt file format version (v0–v3) and writes
 //! the modern v3 format only. The public surface is intentionally small — most users
 //! only need [`encrypt()`], [`decrypt()`] (or [`decrypt_verified()`] when the input can
-//! seek), and [`read_version()`] — but the lower-level
+//! seek), [`verify()`] to check a file without decrypting it, and [`read_version()`]
+//! — but the lower-level
 //! KDF, header, session, and streaming primitives are exposed for custom flows.
 //!
 //! # Quick Start
@@ -68,6 +69,7 @@
 //! | ---------------- | :-: | :-: | :-: | :-: |
 //! | [`decrypt()`]    |  Y  |  Y  |  Y  |  Y  |
 //! | [`decrypt_verified()`] |  Y  |  Y  |  Y  |  Y  |
+//! | [`verify()`]     |  Y  |  Y  |  Y  |  Y  |
 //! | [`encrypt()`]    |  –  |  –  |  –  |  Y  |
 //! | [`read_version()`] |  Y  |  Y  |  Y  |  Y  |
 //!
@@ -201,7 +203,7 @@ pub mod utilities;
 // `secure-gate` type; keeping it behind `aliases::` keeps the crate root free of
 // the version coupling described in the crate-level "Dependency coupling"
 // section. Callers who want it can still `use aescrypt_rs::aliases::PasswordString`.
-pub use decryption::{DecryptOutcome, decrypt, decrypt_verified};
+pub use decryption::{DecryptOutcome, decrypt, decrypt_verified, verify};
 pub use encryption::encrypt;
 pub use error::AescryptError;
 

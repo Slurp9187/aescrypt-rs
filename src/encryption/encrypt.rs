@@ -36,10 +36,10 @@ use std::io::{Read, Write};
 ///
 /// # Errors
 ///
-/// - [`AescryptError::Header`] — `password` is empty, or `kdf_iterations` is
-///   outside [`PBKDF2_MIN_ITER`] `..=`
-///   [`PBKDF2_MAX_ITER`].
-/// - [`AescryptError::Crypto`] — PBKDF2 setup-key derivation failed (forwarded
+/// - [`AescryptError::EmptyPassword`] — `password` is empty.
+/// - [`AescryptError::IterationsOutOfRange`] — `kdf_iterations` is outside
+///   [`PBKDF2_MIN_ITER`] `..=` [`PBKDF2_MAX_ITER`].
+/// - [`AescryptError::KdfFailed`] — PBKDF2 setup-key derivation failed (forwarded
 ///   from [`crate::derive_pbkdf2_key`]).
 /// - [`AescryptError::Io`] — `input.read` or `output.write_all` returned an
 ///   error at any stage of header serialization or payload streaming.
@@ -164,11 +164,13 @@ where
 {
     // Validation
     if password.is_empty() {
-        return Err(AescryptError::Header("empty password".into()));
+        return Err(AescryptError::EmptyPassword);
     }
 
     if !(PBKDF2_MIN_ITER..=PBKDF2_MAX_ITER).contains(&kdf_iterations) {
-        return Err(AescryptError::Header("invalid KDF iterations".into()));
+        return Err(AescryptError::IterationsOutOfRange {
+            found: kdf_iterations,
+        });
     }
 
     write_header(&mut output, AESCRYPT_LATEST_VERSION)?;

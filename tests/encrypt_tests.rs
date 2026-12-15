@@ -115,8 +115,8 @@ fn encrypt_empty_password() {
         DEFAULT_PBKDF2_ITERATIONS,
     );
     match result {
-        Err(AescryptError::Header(msg)) if msg == "empty password" => {}
-        _ => panic!("Expected Header error with 'empty password'"),
+        Err(AescryptError::EmptyPassword) => {}
+        other => panic!("expected EmptyPassword, got {other:?}"),
     }
 }
 

@@ -98,7 +98,7 @@ pub fn write_extensions<W: Write>(
 ///
 /// - [`AescryptError::UnsupportedVersion`] — `version < 3` (v0/v1/v2 do not
 ///   carry an iteration count in the header).
-/// - [`AescryptError::Header`] — `iterations` is outside
+/// - [`AescryptError::IterationsOutOfRange`] — `iterations` is outside
 ///   [`PBKDF2_MIN_ITER`] `..=`
 ///   [`PBKDF2_MAX_ITER`].
 /// - [`AescryptError::Io`] — `writer` returned an error.
@@ -119,7 +119,7 @@ pub fn write_iterations<W: Write>(
         return Err(AescryptError::UnsupportedVersion(version));
     }
     if !(PBKDF2_MIN_ITER..=PBKDF2_MAX_ITER).contains(&iterations) {
-        return Err(AescryptError::Header("invalid KDF iterations".into()));
+        return Err(AescryptError::IterationsOutOfRange { found: iterations });
     }
     write_octets(writer, &iterations.to_be_bytes())
 }

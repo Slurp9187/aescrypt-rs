@@ -7,6 +7,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Versioned independently of `aescrypt-rs`; `--version` shows both.
 
+## [0.2.0] - Unreleased
+
+No change to flags or exit codes.
+
+### Changed
+
+- Requires `aescrypt-rs` `"0.3"` (was `"0.2"`). The library's errors are now
+  typed, so the CLI chooses its hints by error variant instead of matching the
+  library's message strings. A rewording in the library can no longer change
+  which hint a user sees.
+- Messages with a hint (wrong password, damaged or tampered file, truncated
+  file, input changed during decryption) are the same as in 0.1.1. Errors shown
+  without a hint print the library's message, which loses its `Header error: `
+  prefix: a non-AES-Crypt input now reads `not an AES Crypt file (invalid magic
+  header)`, and a bad iteration count names the count and the accepted
+  range.
+
+### Documentation
+
+- The README no longer calls the 600,000 `--iterations` default the official
+  tool's default. The official source recommends 300,000; 600,000 is this
+  tool's own choice. The 0.1.0-rc changelog entry that said "the official AES
+  Crypt tool's default" was wrong. The default is unchanged.
+
 ## [0.1.1] - 2026-11-30
 
 No behavior change since 0.1.0.

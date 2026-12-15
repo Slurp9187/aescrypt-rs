@@ -22,7 +22,7 @@ use aescrypt_rs::decryption::{
     StreamConfig, consume_all_extensions, decrypt_ciphertext_stream, read_file_version,
     read_kdf_iterations,
 };
-use aescrypt_rs::{decrypt, decrypt_verified, derive_ackdf_key, encrypt, read_version};
+use aescrypt_rs::{decrypt, decrypt_verified, derive_ackdf_key, encrypt, read_version, verify};
 use arbitrary::Arbitrary;
 use hmac::{Hmac, Mac};
 use secure_gate::RevealSecret;
@@ -276,11 +276,14 @@ pub fn fuzz_stream_decrypt(data: &[u8]) {
     let _ = decrypt_ciphertext_stream(Cursor::new(&data[2..]), &mut out, &iv, &key, config);
 }
 
-/// Target 6: raw bytes → `decrypt_verified()` and `decrypt()`, side by side.
+/// Target 6: raw bytes → `decrypt_verified()`, `decrypt()` and `verify()`,
+/// side by side.
 ///
 /// Oracle, panicking on any breach:
-/// - both accept or both reject the input;
-/// - when both accept, the plaintexts are equal and `plaintext_len` matches;
+/// - all three accept or all three reject the input;
+/// - when they reject, they return the same error variant;
+/// - when they accept, the plaintexts are equal, `plaintext_len` matches, and
+///   `verify` reports the same outcome as `decrypt_verified`;
 /// - when `decrypt_verified` rejects, it wrote **nothing**. Over an
 ///   in-memory `Cursor` pass 2 reads exactly what pass 1 verified and never
 ///   fails on I/O, so every rejection must come before the first write.
@@ -295,20 +298,29 @@ pub fn fuzz_verified_differential(data: &[u8]) {
     let verified = decrypt_verified(Cursor::new(&input), &mut verified_out, password);
     let mut one_pass_out = Vec::new();
     let one_pass = decrypt(Cursor::new(&input), &mut one_pass_out, password);
+    let checked = verify(Cursor::new(&input), password);
 
-    match (&verified, &one_pass) {
-        (Ok(outcome), Ok(())) => {
+    match (&verified, &one_pass, &checked) {
+        (Ok(outcome), Ok(()), Ok(check)) => {
             assert_eq!(verified_out, one_pass_out, "plaintexts differ");
             assert_eq!(outcome.plaintext_len, verified_out.len() as u64);
+            assert_eq!(check, outcome, "verify and decrypt_verified disagree");
         }
-        (Err(_), Err(_)) => {
+        (Err(a), Err(b), Err(c)) => {
             assert!(
                 verified_out.is_empty(),
                 "decrypt_verified wrote {} bytes before failing: {verified:?}",
                 verified_out.len()
             );
+            let kind = std::mem::discriminant(a);
+            assert!(
+                kind == std::mem::discriminant(b) && kind == std::mem::discriminant(c),
+                "different errors: decrypt_verified {a:?}, decrypt {b:?}, verify {c:?}"
+            );
         }
-        _ => panic!("disagreement: decrypt_verified {verified:?}, decrypt {one_pass:?}"),
+        _ => panic!(
+            "disagreement: decrypt_verified {verified:?}, decrypt {one_pass:?}, verify {checked:?}"
+        ),
     }
 }
 

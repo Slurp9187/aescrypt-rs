@@ -27,9 +27,9 @@ use sha2::Sha512;
 ///
 /// # Errors
 ///
-/// - [`AescryptError::Crypto`] — the underlying `pbkdf2` crate returned an
-///   error (e.g. `iterations` is rejected or the output length is invalid).
-///   The wrapped string is `PBKDF2 failed: <inner>`.
+/// - [`AescryptError::KdfFailed`] — the underlying `pbkdf2` crate rejected
+///   its parameters. Not reachable with the fixed 32-byte output this
+///   function writes.
 ///
 /// # Panics
 ///
@@ -114,6 +114,6 @@ pub fn derive_pbkdf2_key(
         out_key
             .with_secret_mut(|key| pbkdf2::<Hmac<Sha512>>(password.as_bytes(), s, iterations, key))
     })
-    .map_err(|e| AescryptError::Crypto(format!("PBKDF2 failed: {e}")))?;
+    .map_err(|_| AescryptError::KdfFailed)?;
     Ok(())
 }

@@ -5,8 +5,8 @@ use crate::aliases::HmacSha256;
 use crate::aliases::{Aes256Key32, Iv16, Trailer32};
 use crate::decryption::stream::context::DecryptionContext;
 use crate::decryption::stream::trailer::{
-    extract_hmac_scattered, extract_hmac_simple, validate_final_pkcs7, write_final_modulo,
-    write_final_pkcs7,
+    extract_hmac_scattered, extract_hmac_simple, modulo_final_len, validate_final_pkcs7,
+    write_final_modulo, write_final_pkcs7,
 };
 use crate::error::AescryptError;
 use aes::Aes256Dec;
@@ -20,7 +20,7 @@ use std::io::{Read, Write};
 ///
 /// # Errors
 ///
-/// [`AescryptError::Header`] with "HMAC verification failed" if they differ.
+/// [`AescryptError::PayloadAuthFailed`] if they differ.
 /// What that means depends on the version. In v0, which has no session block,
 /// it is a wrong password or damaged data, which v0 cannot tell apart. In
 /// v1–v3 it is damaged or tampered data, *if* the session check has already
@@ -33,7 +33,7 @@ use std::io::{Read, Write};
 /// Never in practice: an HMAC-SHA256 tag is always 32 bytes.
 fn verify_payload_hmac(hmac: HmacSha256, expected: &Trailer32) -> Result<(), AescryptError> {
     if !finalize_tag(hmac).ct_eq(expected) {
-        return Err(AescryptError::Header("HMAC verification failed".into()));
+        return Err(AescryptError::PayloadAuthFailed);
     }
     Ok(())
 }
@@ -72,7 +72,7 @@ fn payload_hmac(encryption_key: &Aes256Key32) -> HmacSha256 {
 ///
 /// # Errors
 ///
-/// [`AescryptError::Header`] with the per-version trailer-length message.
+/// [`AescryptError::MalformedTrailer`] with the per-version trailer-length message.
 fn read_trailer(
     ctx: &DecryptionContext,
     config: StreamConfig,
@@ -81,16 +81,16 @@ fn read_trailer(
     match config {
         StreamConfig::V0 { reserved_modulo } => {
             if remaining != 32 {
-                return Err(AescryptError::Header(
-                    "v0: expected 32-byte HMAC trailer".into(),
+                return Err(AescryptError::MalformedTrailer(
+                    "v0: expected 32-byte HMAC trailer",
                 ));
             }
             Ok((extract_hmac_simple(ctx), Some(reserved_modulo)))
         }
         StreamConfig::V1 | StreamConfig::V2 => {
             if remaining != 33 {
-                return Err(AescryptError::Header(
-                    "v1/v2: expected 33-byte trailer".into(),
+                return Err(AescryptError::MalformedTrailer(
+                    "v1/v2: expected 33-byte trailer",
                 ));
             }
             let (expected_hmac, modulo_byte) = extract_hmac_scattered(ctx);
@@ -98,8 +98,8 @@ fn read_trailer(
         }
         StreamConfig::V3 => {
             if remaining != 32 {
-                return Err(AescryptError::Header(
-                    "v3: expected 32-byte HMAC trailer".into(),
+                return Err(AescryptError::MalformedTrailer(
+                    "v3: expected 32-byte HMAC trailer",
                 ));
             }
             Ok((extract_hmac_simple(ctx), None))
@@ -108,12 +108,29 @@ fn read_trailer(
 }
 
 /// What pass 1 of [`crate::decrypt_verified()`] verified: the payload tag
-/// and the final-block modulo byte (`None` for v3). Pass 2 must see the same.
+/// and the final-block modulo byte (`None` for v3), which pass 2 must see
+/// again, and the plaintext length the verified ciphertext decrypts to.
 pub(crate) struct VerifiedTrailer {
     /// The payload HMAC tag, already checked against the ciphertext.
     tag: Trailer32,
     /// The final-block modulo byte, `None` for v3.
     modulo: Option<u8>,
+    /// Plaintext bytes the ciphertext decrypts to; see [`plaintext_len`].
+    pub(crate) plaintext_len: u64,
+}
+
+/// The plaintext length of a payload of `blocks` ciphertext blocks whose
+/// final block carries `final_len` bytes of data.
+///
+/// The same rule the write path follows: every block but the last is 16
+/// bytes, and an empty payload is 0 bytes.
+fn plaintext_len(blocks: u64, final_len: usize) -> u64 {
+    match blocks.checked_sub(1) {
+        // `final_len` is at most 16, and `blocks` counts 16-byte blocks of
+        // input that was read, so this cannot overflow a u64.
+        Some(full) => full * 16 + final_len as u64,
+        None => 0,
+    }
 }
 
 /// Pass 1 of [`crate::decrypt_verified()`]: streams the ciphertext through
@@ -127,9 +144,9 @@ pub(crate) struct VerifiedTrailer {
 /// # Errors
 ///
 /// - [`AescryptError::Io`] — reader error.
-/// - [`AescryptError::Header`] — trailer length mismatch, payload-HMAC
-///   mismatch (`"HMAC verification failed"`), or invalid v3 padding — the
-///   same messages [`decrypt_ciphertext_stream`] gives.
+/// - [`AescryptError::MalformedTrailer`], [`AescryptError::PayloadAuthFailed`]
+///   or [`AescryptError::InvalidPadding`] — the same errors
+///   [`decrypt_ciphertext_stream`] gives, in the same order.
 pub(crate) fn verify_ciphertext_stream<R>(
     mut input_reader: R,
     initial_vector: &Iv16,
@@ -146,13 +163,20 @@ where
     let (tag, modulo) = read_trailer(&ctx, config)?;
     verify_payload_hmac(hmac, &tag)?;
 
-    if let StreamConfig::V3 = config {
-        let cipher = encryption_key.with_secret(|key| Aes256Dec::new(key.into()));
-        ctx.decrypt_final_block(&cipher);
-        validate_final_pkcs7(&ctx)?;
-    }
+    let final_len = match modulo {
+        Some(modulo_byte) => modulo_final_len(modulo_byte),
+        None => {
+            let cipher = encryption_key.with_secret(|key| Aes256Dec::new(key.into()));
+            ctx.decrypt_final_block(&cipher);
+            validate_final_pkcs7(&ctx)?
+        }
+    };
 
-    Ok(VerifiedTrailer { tag, modulo })
+    Ok(VerifiedTrailer {
+        tag,
+        modulo,
+        plaintext_len: plaintext_len(ctx.blocks, final_len),
+    })
 }
 
 /// Pass 2 of [`crate::decrypt_verified()`]: [`decrypt_ciphertext_stream`],
@@ -162,8 +186,7 @@ where
 /// # Errors
 ///
 /// As [`decrypt_ciphertext_stream`], except that any mismatch with pass 1 is
-/// [`AescryptError::Header`] with
-/// `"input changed between verification and decryption"`.
+/// [`AescryptError::InputChanged`].
 pub(crate) fn decrypt_verified_stream<R, W>(
     input_reader: R,
     output_writer: W,
@@ -253,12 +276,11 @@ pub enum StreamConfig {
 ///
 /// - [`AescryptError::Io`] — reader or writer error during the streaming loop
 ///   or trailer write.
-/// - [`AescryptError::Header`] — trailer length mismatch
-///   (`"v0: expected 32-byte HMAC trailer"`,
-///   `"v1/v2: expected 33-byte trailer"`,
-///   `"v3: expected 32-byte HMAC trailer"`),
-///   payload-HMAC mismatch (`"HMAC verification failed"`),
-///   or invalid v3 PKCS#7 padding (`"v3: invalid PKCS#7 padding"`).
+/// - [`AescryptError::MalformedTrailer`] — trailer length mismatch, or no
+///   final block in a v3 file.
+/// - [`AescryptError::PayloadAuthFailed`] — payload-HMAC mismatch.
+/// - [`AescryptError::InvalidPadding`] — invalid v3 PKCS#7 padding, checked
+///   only after the HMAC verified.
 ///
 /// # Panics
 ///
@@ -342,9 +364,7 @@ where
                 & expected_hmac.ct_eq(&pass_one.tag)
                 & (modulo == pass_one.modulo);
             if !unchanged {
-                return Err(AescryptError::Header(
-                    "input changed between verification and decryption".into(),
-                ));
+                return Err(AescryptError::InputChanged);
             }
         }
     }

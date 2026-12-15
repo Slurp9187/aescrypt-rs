@@ -147,6 +147,7 @@ The library provides a minimal, focused API at the root level:
 - `encrypt()` - Encrypt data to AES Crypt v3 format
 - `decrypt()` - Decrypt AES Crypt files (v0-v3)
 - `decrypt_verified()` - Decrypt from a seekable input, checking the HMAC before writing any plaintext (v0-v3)
+- `verify()` - Check a file's password and integrity without writing any plaintext; one pass, no seeking needed (v0-v3)
 - `read_version()` - Quick version detection without full decryption
 
 **Key derivation**:
@@ -241,6 +242,31 @@ changed between the passes. The input must not change during the call.
 length of the final block outside the HMAC, so up to 15 bytes at the end can be
 trimmed or exposed without failing verification. Every byte written is still
 authentic.
+
+### Check a file without decrypting it
+
+`verify()` checks the password, the HMAC and, for v3, the padding, and reports
+the version and the plaintext length. It writes nothing and reads its input
+once, so it works on stdin and pipes too. Each failure has its own error
+variant, so you can tell a wrong password from a damaged file:
+
+```rust
+use aescrypt_rs::{encrypt, verify, AescryptError};
+use std::io::Cursor;
+
+let mut ciphertext = Vec::new();
+encrypt(Cursor::new(b"top secret"), &mut ciphertext, "pw", 1)?;
+
+let outcome = verify(Cursor::new(&ciphertext), "pw")?;
+assert_eq!((outcome.version, outcome.plaintext_len), (3, 10));
+
+match verify(Cursor::new(&ciphertext), "not the password") {
+    Err(AescryptError::SessionAuthFailed) => { /* wrong password */ }
+    Err(AescryptError::PayloadAuthFailed) => { /* damaged or tampered */ }
+    other => panic!("unexpected: {other:?}"),
+}
+# Ok::<(), aescrypt_rs::AescryptError>(())
+```
 
 ### PBKDF2 Key Derivation Builder
 
@@ -354,7 +380,7 @@ Passwords come from a terminal prompt, `--password-command` or
 
 ```toml
 [dependencies]
-aescrypt-rs = "0.2"
+aescrypt-rs = "0.3"
 ```
 
 ## Changelog

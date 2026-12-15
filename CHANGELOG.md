@@ -5,6 +5,68 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),  
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - Unreleased
+
+Breaking: errors are typed. Every failure has its own `AescryptError` variant,
+so callers match on the variant instead of comparing message text.
+
+### Added
+
+- `verify(input, password) -> Result<DecryptOutcome, AescryptError>`: checks
+  the session block, the payload HMAC and the v3 padding without writing any
+  plaintext, and reports the version and plaintext length. One pass over a
+  plain `Read`, so it needs no `Seek`. It fails with the same errors as
+  `decrypt`, in the same order.
+- `decrypt_verified` checks in debug builds that the length its first pass
+  computes equals what its second pass writes.
+
+### Changed (breaking)
+
+- `AescryptError` is `#[non_exhaustive]`; a `match` on it needs a wildcard arm.
+  Adding a variant is no longer a breaking change.
+- `AescryptError::Header(String)` and `AescryptError::Crypto(String)` are
+  removed. Each case they covered has its own variant:
+
+  | Old (variant and message) | New |
+  | --- | --- |
+  | `Header("invalid magic header (expected 'AES')")`, `Header("Not an AES Crypt file: invalid magic")` | `NotAescrypt` |
+  | `Header("Unsupported version: N")` (from `read_version`) | `UnsupportedVersion(N)`, as `decrypt` already returned |
+  | `Header("invalid header: reserved byte must be 0x00 for v1–v3")`, `Header("Invalid header: reserved byte != 0x00")`, `Header("Invalid v0 header: version byte not zero")`, `Header("too many extensions (limit: 256)")` | `MalformedHeader(&'static str)` |
+  | `Header("KDF iterations cannot be zero")`, `Header("KDF iterations unreasonably high (>5M)")`, `Header("invalid KDF iterations")` | `IterationsOutOfRange { found }` |
+  | `Header("empty password")` | `EmptyPassword` |
+  | `Header("session data corrupted or tampered (HMAC mismatch)")` | `SessionAuthFailed` |
+  | `Header("HMAC verification failed")` | `PayloadAuthFailed` |
+  | `Header("v0: expected 32-byte HMAC trailer")` and the v1/v2 and v3 trailer messages, `Header("v3: missing final plaintext block")` | `MalformedTrailer(&'static str)` |
+  | `Header("v3: invalid PKCS#7 padding")` | `InvalidPadding` |
+  | `Header("input changed between verification and decryption")` | `InputChanged` |
+  | `Crypto("PBKDF2 failed: …")` | `KdfFailed` |
+  | `Crypto("password is not valid UTF-8")` | removed: passwords are `&str`, so it could not happen |
+
+  The `&'static str` in `MalformedHeader` and `MalformedTrailer` is message
+  detail only, not a stable code.
+- `Display` output changes: the `Header error: ` and `Crypto error: ` prefixes
+  are gone. Most variants print the old inner message unchanged; the merged
+  ones print one message each (for example `not an AES Crypt file (invalid
+  magic header)`, and `KDF iterations N outside the accepted range
+  1..=5000000`).
+- `impl From<&'static str> for AescryptError` is removed. It built a `Crypto`
+  error from any string; nothing in the crate used it.
+- `utilities::utf8_to_utf16le` is no longer public. It returned the password's
+  UTF-16-LE copy as a plain `Vec<u8>`, which this crate could not wipe once a
+  caller held it. `derive_ackdf_key` does the conversion internally and wipes
+  its copy. Internally it now takes `&str` and cannot fail.
+
+### Documentation
+
+- `DEFAULT_PBKDF2_ITERATIONS` (600,000) no longer claims to be the official AES
+  Crypt default. The official source recommends 300,000; 600,000 is this crate's
+  own choice. Entries for 0.2.0-rc.12 and later said otherwise and were wrong.
+  The value is unchanged.
+- `PBKDF2_MIN_ITER` and `PBKDF2_MAX_ITER` now say they match the official
+  source's `PBKDF2_Min_Iterations` and `PBKDF2_Max_Iterations`.
+- The read path's iteration check uses `PBKDF2_MAX_ITER` instead of repeating
+  `5_000_000`. No behavior change.
+
 ## [0.2.1] - 2026-11-30
 
 No API or output change since 0.2.0.
