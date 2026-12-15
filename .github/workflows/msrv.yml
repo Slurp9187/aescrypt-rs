@@ -65,6 +65,21 @@ jobs:
       - run: cargo +1.87 fmt --all --check
       - run: cargo +1.87 clippy --workspace --all-targets -- -D warnings
 
+  # Compares the public API of aescrypt-rs against its latest crates.io release,
+  # so a breaking change cannot ship under a non-breaking version bump. It runs
+  # on stable, not the 1.87 pin, because cargo-semver-checks needs a newer
+  # compiler. A breaking change passes only once Cargo.toml names the new line.
+  semver:
+    name: cargo-semver-checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks
+      - run: cargo +stable semver-checks -p aescrypt-rs
+
   # Documentation is required (`[workspace.lints]` in Cargo.toml). Clippy covers
   # missing docs; rustdoc covers what only it sees: broken, private and
   # redundant intra-doc links, bad code blocks, bare URLs. The second run also
