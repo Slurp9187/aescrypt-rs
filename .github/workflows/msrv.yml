@@ -4,9 +4,10 @@ name: msrv
 # 0.2.0-rc.11 those three all asserted that CI enforced `rust-version` and no
 # such job existed.
 #
-# `secure-gate` is an exact registry pin, so these jobs build the same version a
-# downstream consumer would get. Bumping it is a deliberate manifest edit plus
-# `cargo update -p secure-gate` in both lockfiles — see Cargo.toml.
+# `secure-gate` is a caret requirement on its stable line (`"0.10"`), and the
+# committed lockfiles pin the exact version these jobs build. A downstream
+# consumer resolves the newest 0.10.x instead; moving the lockfiles to it is
+# `cargo update -p secure-gate` in both — see Cargo.toml.
 
 on:
   workflow_dispatch: {}
@@ -65,10 +66,13 @@ jobs:
       - run: cargo +1.87 fmt --all --check
       - run: cargo +1.87 clippy --workspace --all-targets -- -D warnings
 
-  # Compares the public API of aescrypt-rs against its latest crates.io release,
-  # so a breaking change cannot ship under a non-breaking version bump. It runs
-  # on stable, not the 1.87 pin, because cargo-semver-checks needs a newer
-  # compiler. A breaking change passes only once Cargo.toml names the new line.
+  # Compares the public API of each crate against its latest crates.io
+  # release, so a breaking change cannot ship under a non-breaking version bump.
+  # It runs on stable, not the 1.87 pin, because cargo-semver-checks needs a
+  # newer compiler. A breaking change passes only once Cargo.toml names the new
+  # line. aescrypt-cli's library target exists for its tests and everything
+  # public in it is `#[doc(hidden)]`, which semver-checks skips; checking it
+  # still fails the job if something there becomes public API by accident.
   semver:
     name: cargo-semver-checks
     runs-on: ubuntu-latest
@@ -78,7 +82,30 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-semver-checks
-      - run: cargo +stable semver-checks -p aescrypt-rs
+      - run: cargo +stable semver-checks -p aescrypt-rs -p aescrypt-cli
+
+  # Cargo.toml ships `tests/` and its fixtures so packagers can run the suite
+  # from the crates.io tarball. This builds that tarball, unpacks it outside
+  # the workspace, and runs the suite there, so a file the tests need but the
+  # `include` allowlist leaves out fails here instead of in a packager's build.
+  # The library only: the CLI's tarball needs this crate's release on
+  # crates.io first. On the 1.87 floor, which is what the tarball declares.
+  package:
+    name: test the packaged crate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.87 --profile minimal
+      - run: cargo +1.87 package -p aescrypt-rs --locked
+      - name: unpack outside the workspace
+        run: |
+          version=$(cargo +1.87 metadata --format-version 1 --no-deps \
+            | jq -r '.packages[] | select(.name == "aescrypt-rs") | .version')
+          mkdir -p "$RUNNER_TEMP/pkg"
+          tar xzf "target/package/aescrypt-rs-$version.crate" -C "$RUNNER_TEMP/pkg"
+          echo "PKG_DIR=$RUNNER_TEMP/pkg/aescrypt-rs-$version" >> "$GITHUB_ENV"
+      - run: cargo +1.87 test --locked --all-features
+        working-directory: ${{ env.PKG_DIR }}
 
   # Documentation is required (`[workspace.lints]` in Cargo.toml). Clippy covers
   # missing docs; rustdoc covers what only it sees: broken, private and
