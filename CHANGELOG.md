@@ -138,6 +138,10 @@ so callers match on the variant instead of comparing message text.
   reports `PayloadAuthFailed`, never `InvalidPadding`).
 - `tests/interrupted_reader_tests.rs`: `Interrupted` in the header, the
   payload and the trailer, through every entry point.
+- CI tests the packaged crate: it builds the crates.io tarball, unpacks it
+  outside the workspace, and runs the suite there, so the `include` list
+  cannot drop a file the tests need. The semver check covers `aescrypt-cli`
+  too.
 
 ## [0.2.1] - 2026-11-30
 
